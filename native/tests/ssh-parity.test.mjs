@@ -9,11 +9,12 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NATIVE_DIR = join(HERE, "..");
+const PACKAGE_DIR = join(HERE, "../../packages/core/src");
 // Factory runs on the Loop backend, so its screens are scanned too. Auto Tasks and the task registry run Loop stages and
 // Factory runs in ssh mode, so they are scanned as well. The Library's notes and folder actions reach the server too. Keys are paths relative to ui/screens, so a file name that
 // exists in two folders cannot be mistaken for the other.
 const SCREENS_DIR = join(HERE, "../../..");
-const SCAN_DIRS = [NATIVE_DIR, join(SCREENS_DIR, "factory"), join(SCREENS_DIR, "autotasks"), join(SCREENS_DIR, "tasks"), join(SCREENS_DIR, "library")];
+const SCAN_DIRS = [NATIVE_DIR, PACKAGE_DIR, join(SCREENS_DIR, "factory"), join(SCREENS_DIR, "autotasks"), join(SCREENS_DIR, "tasks"), join(SCREENS_DIR, "library")];
 const PARITY_RS = join(HERE, "../../../../../desktop/src-tauri/src/ssh_parity.rs");
 
 /**
@@ -104,7 +105,7 @@ test("parity lists are parsed from ssh_parity.rs", () => {
 test("the scan sees the Loop's known host calls, including ones through a ctx wrapper", () => {
   const found = commandOccurrences();
   assert.ok(found.some((o) => o.name === "loop_worktree_list" && o.file === "loop/native/NativeLoopScreen.tsx"), "a direct invokeHost call");
-  assert.ok(found.some((o) => o.name === "graph_generate" && o.file === "loop/native/stage-exec.ts"), "a ctx.host wrapper call");
+  assert.ok(found.some((o) => o.name === "graph_generate" && o.file === "loop/packages/core/src/stage-exec.ts"), "a ctx.host wrapper call");
   assert.ok(found.some((o) => o.name === "pick_folder_redeem" && o.file === "loop/native/pick-input-path-host.ts"), "a host call in a helper");
 });
 

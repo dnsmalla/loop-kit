@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { liveCardNote, liveLoopCard, queuedLoopRuns } from "../native/live-card.ts";
+import { liveCardNote, liveLoopCard, queuedLoopRuns } from "../packages/core/src/live-card.ts";
 
 test("the live card note names the model only while an agent step runs", () => {
   assert.equal(liveCardNote({ model: "Opus 5.5" }), "Running now · Opus 5.5");
@@ -32,7 +32,7 @@ test("queued runs of the loop are counted for the board's hint", () => {
 
 test("nothing keeps the old localStorage live-card slot", async () => {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../native/live-card.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../packages/core/src/live-card.ts", import.meta.url), "utf8");
   assert.equal(/setItem|setLiveCard|llmide-loop-live/.test(src), false);
   const board = readFileSync(new URL("../../factory/LoopRuns.tsx", import.meta.url), "utf8");
   assert.match(board, /useSyncExternalStore\(subscribeRuns, liveRuns\)/);

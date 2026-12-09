@@ -9,10 +9,9 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = resolve(fileURLToPath(import.meta.url), "../../../../..");
-const NATIVE = join(REPO, "ui/screens/loop/native");
+const NATIVE = join(REPO, "ui/screens/loop/packages/core/src");
 const NATIVE_DIR = NATIVE + sep;
-const KIT_DIR = join(REPO, "ui/kit") + sep;
-const GENERATED_DIR = join(REPO, "ui/screens/tasks") + sep;
+const PACKAGE_DIR = NATIVE + sep;
 
 /** Core files are .ts files under native/ (any depth, tests/ and dot-folders skipped), except these suffixes. */
 const NOT_CORE_SUFFIXES = [".tsx", ".d.ts", ".generated.ts", "-host.ts", "-wiring.ts"];
@@ -26,8 +25,7 @@ function allowedSpec(fileDir, spec) {
   if (spec.startsWith("./")) return true;
   if (!spec.startsWith(".") && !spec.startsWith("/")) return true; // bare package
   const abs = resolve(fileDir, spec);
-  if (abs.startsWith(NATIVE_DIR) || abs.startsWith(KIT_DIR)) return true; // the Loop core itself, or the shared kit
-  return abs.startsWith(GENERATED_DIR) && abs.endsWith(".generated.ts");
+  return abs.startsWith(PACKAGE_DIR); // the package owns everything it imports
 }
 
 /** Classify one import/export-from/bare-import statement. Returns { spec, typeOnly, allowed }. */
@@ -111,11 +109,7 @@ test("the allowed rules are exercised", () => {
     coreFiles.some((file) => scan(file).some((c) => c.spec.startsWith("./"))),
     "expected at least one core file with a same-folder ./ import",
   );
-  assert.ok(
-    coreFiles.some((file) => scan(file).some((c) => !c.typeOnly && c.spec.startsWith("../") && resolve(dirname(join(NATIVE, file)), c.spec).startsWith(KIT_DIR))),
-    "expected at least one core file importing from ui/kit",
-  );
-  const sample = classify(NATIVE, 'import type { FsApi } from "../../explorer/fs";');
-  assert.deepEqual(sample, { spec: "../../explorer/fs", typeOnly: true, allowed: true });
+  const sample = classify(NATIVE, 'import type { FsApi } from "./types/fs.ts";');
+  assert.deepEqual(sample, { spec: "./types/fs.ts", typeOnly: true, allowed: true });
   assert.deepEqual([..."const m = await import(\"../../shell/host\");".matchAll(DYNAMIC_RE)].map((m) => allowedSpec(NATIVE, m[1])), [false], "a dynamic import of app code is caught");
 });

@@ -11,7 +11,7 @@ const PATCH = "a".repeat(64);
 test("the Ship panel builds its MR body with the same step-review lead the automatic MR uses", () => {
   const panel = readFileSync(new URL("../native/ShipPanel.tsx", import.meta.url), "utf8");
   assert.ok(panel.includes("stepReviewLead(stepReviewNote)"), "ShipPanel must prepend the lead to the body it sends");
-  const finish = readFileSync(new URL("../native/run-finish.ts", import.meta.url), "utf8");
+  const finish = readFileSync(new URL("../packages/core/src/run-finish.ts", import.meta.url), "utf8");
   assert.ok(finish.includes("stepReviewNote: reviewNote"), "the manual Ship offer carries the run's note");
 });
 

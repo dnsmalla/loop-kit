@@ -1,0 +1,28 @@
+name: Loop core
+
+on:
+  push:
+    paths:
+      - 'packages/core/**'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    paths:
+      - 'packages/core/**'
+      - '.github/workflows/ci.yml'
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/core/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run typecheck

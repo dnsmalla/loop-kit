@@ -9,6 +9,11 @@ keep Loop coupled to the app repository.
 
 ## Layout
 
+```text
+packages/core/     # standalone pure Loop core, its tests and CI
+```
+
+
 | Path | What it owns |
 |---|---|
 | `native/` | Loop runner, stages, checks, approvals, worktrees and run records |
@@ -25,14 +30,16 @@ keep Loop coupled to the app repository.
 
 ## Running tests
 
-Until the host seams are extracted, Loop tests run from the llm-ide checkout, where this repository is mounted at
-`ui/screens/loop`:
+The pure core is standalone:
 
 ```bash
-cd llm-ide/desktop
-node --experimental-strip-types --test ../ui/screens/loop/tests/*.test.*
+cd packages/core
+npm ci
+npm test
+npm run typecheck
 ```
 
+The host UI tests still run from the llm-ide checkout, where this repository is mounted at `ui/screens/loop`.
 The LLM-IDE CI initializes this submodule before the desktop suite.
 
 ## Roadmap

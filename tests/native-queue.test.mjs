@@ -88,7 +88,7 @@ test("the Loop schedule is read on every pass: an edit applies, a cleared one st
   assert.deepEqual(scheduleTick({ cron: "bogus", last: "" }, at(2, 0), valid, matches), { fire: false, next: null });
 
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../native/loop-schedule.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../packages/core/src/loop-schedule.ts", import.meta.url), "utf8");
   assert.match(src, /scheduleTick\(loadSchedule\(d\.storage, root\), d\.now\(\), d\.valid, d\.matches\)/, "the shell's timer reads the saved schedule on each pass");
   const page = readFileSync(new URL("../native/NativeLoopScreen.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(page, /scheduleTick|setInterval\(tick/, "the page no longer owns a schedule timer");

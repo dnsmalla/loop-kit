@@ -5,3 +5,9 @@
 - Extracted the Loop module from `llm-ide` into `loop-kit`, preserving its git history.
 - Added the Loop repository boundary and roadmap.
 - The llm-ide desktop consumes this repository as the `ui/screens/loop` submodule.
+
+## [0.2.0] - 2026-12-09
+
+- Added `packages/core`, a standalone pure Loop core with its own tests, typecheck and CI.
+- Added local host contracts and generated-data copies so core tests run without llm-ide.
+- llm-ide now consumes the core through thin re-export shims; the source lives only in `packages/core`.
