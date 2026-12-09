@@ -1,0 +1,13 @@
+{
+  "name": "@dnsmalla/loop-kit-generator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Generate and validate professional, host-neutral Loop specifications.",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.*",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "^5.7.0" }
+}

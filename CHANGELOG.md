@@ -21,3 +21,7 @@
 
 - Added `packages/autotasks`: cron, due rules, schedules, run planning, read-only policy and usage limits.
 - Added the Auto Tasks package to loop-kit CI.
+
+## [0.5.0] - 2026-12-09
+
+- Added `packages/generator`: host-neutral Loop specifications, a professional baseline process and validation.

@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        package: [core, autotasks]
+        package: [core, autotasks, generator]
     defaults:
       run:
         working-directory: packages/${{ matrix.package }}
