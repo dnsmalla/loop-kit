@@ -11,18 +11,21 @@ on:
       - '.github/workflows/ci.yml'
 
 jobs:
-  core:
+  package:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        package: [core, autotasks]
     defaults:
       run:
-        working-directory: packages/core
+        working-directory: packages/${{ matrix.package }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: packages/core/package-lock.json
+          cache-dependency-path: packages/${{ matrix.package }}/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run typecheck

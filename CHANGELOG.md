@@ -16,3 +16,8 @@
 
 - loop-kit is now a domain library; the Loop and Auto Tasks screens live in the host app.
 - `packages/core` remains the standalone Loop core.
+
+## [0.4.0] - 2026-12-09
+
+- Added `packages/autotasks`: cron, due rules, schedules, run planning, read-only policy and usage limits.
+- Added the Auto Tasks package to loop-kit CI.
