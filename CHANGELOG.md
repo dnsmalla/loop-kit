@@ -11,3 +11,8 @@
 - Added `packages/core`, a standalone pure Loop core with its own tests, typecheck and CI.
 - Added local host contracts and generated-data copies so core tests run without llm-ide.
 - llm-ide now consumes the core through thin re-export shims; the source lives only in `packages/core`.
+
+## [0.3.0] - 2026-12-09
+
+- loop-kit is now a domain library; the Loop and Auto Tasks screens live in the host app.
+- `packages/core` remains the standalone Loop core.

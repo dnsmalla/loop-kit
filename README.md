@@ -1,36 +1,20 @@
 # loop-kit
 
-The Loop subsystem of [LLM-IDE](https://github.com/dnsmalla/llm-ide), managed as its own repository.
+The Loop domain library for [LLM-IDE](https://github.com/dnsmalla/llm-ide), reusable by any host.
 
-This first extraction moves the complete Loop module out of the application repository while keeping the
-application path stable (`ui/screens/loop`). The module still uses the host's shell, Factory, Controller and shared
-UI kit today. Decoupling those host seams is deliberate follow-up work inside this repository, not a reason to
-keep Loop coupled to the app repository.
+`loop-kit` owns how a Loop is described, generated, validated and run. It does **not** own app screens,
+Tauri commands, Factory/Controller UI or host-specific plumbing. Those live in the host that composes it.
 
 ## Layout
 
 ```text
-packages/core/     # standalone pure Loop core, its tests and CI
+packages/core/   pure Loop runner, stages, checks, records and contracts
 ```
 
-
-| Path | What it owns |
-|---|---|
-| `native/` | Loop runner, stages, checks, approvals, worktrees and run records |
-| `native/*-host.ts`, `native/*-wiring.ts` | The application seam; later replaced by an injected host adapter |
-| `tests/` | Loop core, UI-model and end-to-end tests |
-| `LoopScreen.tsx`, `native/NativeLoopScreen.tsx` | The Loop view |
-
-## Contract
-
-- Pure Loop logic lives in `native/**/*.ts`, excluding `.tsx`, generated files and `-host.ts` / `-wiring.ts`.
-- `tests/loop-core-boundary.test.mjs` enforces that core code does not grow imports into the rest of the desktop UI.
-- Host-only concerns stay in `*-host.ts` / `*-wiring.ts`.
-- Loop prompts, templates and run contracts are versioned with Loop.
+The llm-ide desktop keeps its Loop and Auto Tasks screens in `ui/screens/` and consumes `packages/core`.
+The host adapter supplies filesystem, agent, git, approvals, project and event capabilities.
 
 ## Running tests
-
-The pure core is standalone:
 
 ```bash
 cd packages/core
@@ -39,14 +23,18 @@ npm test
 npm run typecheck
 ```
 
-The host UI tests still run from the llm-ide checkout, where this repository is mounted at `ui/screens/loop`.
-The LLM-IDE CI initializes this submodule before the desktop suite.
+## Boundary
+
+- No imports from a host application.
+- No React, Tauri or browser transport in the core.
+- The core exposes structured Loop specifications, run requests, events and records.
+- Generated task/template data is synced from the host schema by the host generator, but the core never imports
+  the host task registry.
 
 ## Roadmap
 
-1. **Host seam** — define a `LoopHost` interface for fs, host, project store, bus, notifications, Factory and
-   Controller. Make the screen depend on the interface, not UI modules.
-2. **Standalone package** — add the package metadata, typecheck and tests that run without llm-ide.
-3. **Core-only package** — expose the runner/contracts as a reusable package.
-4. **Host adapters** — move the Rust runner/approval command surface here only when the app can consume it as a
-   versioned host plugin.
+1. `packages/contracts` — versioned Loop and Auto Task schemas.
+2. `packages/autotasks` — cron, due, schedules and run planning.
+3. `packages/settings` — defaults, templates and validation.
+4. `packages/catalog` + `packages/generator` — professional loop generation.
+5. Optional host-agnostic UI only after a `LoopHost` contract exists.
