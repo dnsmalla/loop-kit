@@ -1,24 +1,31 @@
 {
   "name": "@dnsmalla/loop-kit-autotasks",
-  "version": "0.6.1",
-  "private": true,
+  "version": "0.7.0",
+  "private": false,
   "type": "module",
   "description": "Auto Task schedules, due rules, run planning and read-only policy.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
   },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.*",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },
   "dependencies": {
-    "@dnsmalla/loop-kit-core": "0.6.1"
+    "@dnsmalla/loop-kit-core": "0.7.0"
   },
   "engines": {
     "node": ">=22"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

@@ -1,31 +1,83 @@
 {
   "name": "@dnsmalla/loop-kit-core",
-  "version": "0.6.1",
-  "private": true,
+  "version": "0.7.0",
+  "private": false,
   "type": "module",
   "description": "Pure Loop runner, stages, checks and run contracts, independent of the llm-ide UI.",
   "exports": {
-    ".": "./src/index.ts",
-    "./agent-call": "./src/agent-call.ts",
-    "./agent-run": "./src/agent-run.ts",
-    "./protected": "./src/protected.ts",
-    "./types/fs": "./src/types/fs.ts",
-    "./model": "./src/model.ts",
-    "./store": "./src/store.ts",
-    "./runner": "./src/runner.ts",
-    "./run-manager": "./src/run-manager.ts",
-    "./run-command": "./src/run-command.ts",
-    "./stage-exec": "./src/stage-exec.ts",
-    "./templates": "./src/templates.ts",
-    "./check-only": "./src/check-only.ts",
-    "./factory": "./src/factory.ts",
-    "./stage-guard": "./src/stage-guard.ts",
-    "./history": "./src/history.ts",
-    "./worktree-run": "./src/worktree-run.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./agent-call": {
+      "types": "./dist/agent-call.d.ts",
+      "import": "./dist/agent-call.js"
+    },
+    "./agent-run": {
+      "types": "./dist/agent-run.d.ts",
+      "import": "./dist/agent-run.js"
+    },
+    "./protected": {
+      "types": "./dist/protected.d.ts",
+      "import": "./dist/protected.js"
+    },
+    "./types/fs": {
+      "types": "./dist/types/fs.d.ts",
+      "import": "./dist/types/fs.js"
+    },
+    "./model": {
+      "types": "./dist/model.d.ts",
+      "import": "./dist/model.js"
+    },
+    "./store": {
+      "types": "./dist/store.d.ts",
+      "import": "./dist/store.js"
+    },
+    "./runner": {
+      "types": "./dist/runner.d.ts",
+      "import": "./dist/runner.js"
+    },
+    "./run-manager": {
+      "types": "./dist/run-manager.d.ts",
+      "import": "./dist/run-manager.js"
+    },
+    "./run-command": {
+      "types": "./dist/run-command.d.ts",
+      "import": "./dist/run-command.js"
+    },
+    "./stage-exec": {
+      "types": "./dist/stage-exec.d.ts",
+      "import": "./dist/stage-exec.js"
+    },
+    "./templates": {
+      "types": "./dist/templates.d.ts",
+      "import": "./dist/templates.js"
+    },
+    "./check-only": {
+      "types": "./dist/check-only.d.ts",
+      "import": "./dist/check-only.js"
+    },
+    "./factory": {
+      "types": "./dist/factory.d.ts",
+      "import": "./dist/factory.js"
+    },
+    "./stage-guard": {
+      "types": "./dist/stage-guard.d.ts",
+      "import": "./dist/stage-guard.js"
+    },
+    "./history": {
+      "types": "./dist/history.d.ts",
+      "import": "./dist/history.js"
+    },
+    "./worktree-run": {
+      "types": "./dist/worktree-run.d.ts",
+      "import": "./dist/worktree-run.js"
+    }
   },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.*",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -33,5 +85,8 @@
   },
   "engines": {
     "node": ">=22"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

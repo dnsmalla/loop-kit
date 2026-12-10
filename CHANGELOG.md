@@ -43,3 +43,9 @@
 - Document workspace test commands and source-package consumption.
 - Export the core's public module entry points for host consumers.
 - Declare Node 22+ for every package.
+
+## [0.7.0] - 2026-12-10
+
+- Build `dist/` JavaScript and declarations for every package.
+- Publishable package metadata (`files`, public packages) and dist exports.
+- Autotasks now consumes the compiled core package.
