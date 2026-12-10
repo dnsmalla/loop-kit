@@ -17,9 +17,9 @@ The llm-ide desktop keeps its Loop and Auto Tasks screens in `ui/screens/` and c
 `packages/core`, `packages/autotasks` and `packages/generator`.
 The host adapter supplies filesystem, agent, git, approvals, project and event capabilities.
 
-The packages are currently **source packages** (`private: true`, TypeScript exports). They are consumed through the
-git submodule/workspace. A release build of `dist/` JavaScript and declarations is the next step for npm consumers
-outside this repository.
+Each package exports compiled `dist/` JavaScript and declarations. `dist/` is not committed: `npm run build` (run
+by `npm test`, and by `npm pack`/`npm publish` through each package's `prepack`) creates it. llm-ide imports the
+TypeScript sources through its workspace and builds `dist/` in `make loopkit-install`.
 
 ## Running tests
 
@@ -40,7 +40,9 @@ npm test --workspace @dnsmalla/loop-kit-core
 ## Boundary
 
 - No imports from a host application.
-- No React, Tauri or browser transport in the core.
+- No React, Tauri or browser transport in the core. It is DOM-free but not stateless: a few modules read
+  `globalThis.localStorage` when present (guarded, so Node is safe), and the run manager, schedules and the Auto
+  Task lock are per-process singletons, so a host must load one copy of each package (src or dist, not both).
 - The core exposes structured Loop specifications, run requests, events and records.
 - Generated task/template data is synced from the host schema by the host generator, but the core never imports
   the host task registry.

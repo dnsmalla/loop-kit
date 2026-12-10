@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- Generator: `validateLoopSpec(spec, { allowedVerify })` now treats the spec as untrusted input. It never throws,
+  checks every field's type, the stage `kind` and `gate` enums, slug ids, read-only plan and review stages, bounded
+  whole-number limits and unknown fields, and accepts a `verify` command only when it is the host's own test command.
+- Every package builds `dist/` on `npm pack`/`npm publish` (`prepack`).
+- README: how `dist/` is built, and what "pure core" does and does not promise.
+
 ## [0.1.0] - 2026-12-09
 
 - Extracted the Loop module from `llm-ide` into `loop-kit`, preserving its git history.
