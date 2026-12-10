@@ -1,6 +1,6 @@
 {
   "name": "@dnsmalla/loop-kit-generator",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "description": "Generate and validate professional, host-neutral Loop specifications.",
@@ -14,5 +14,8 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

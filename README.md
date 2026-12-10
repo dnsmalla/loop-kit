@@ -17,13 +17,24 @@ The llm-ide desktop keeps its Loop and Auto Tasks screens in `ui/screens/` and c
 `packages/core`, `packages/autotasks` and `packages/generator`.
 The host adapter supplies filesystem, agent, git, approvals, project and event capabilities.
 
+The packages are currently **source packages** (`private: true`, TypeScript exports). They are consumed through the
+git submodule/workspace. A release build of `dist/` JavaScript and declarations is the next step for npm consumers
+outside this repository.
+
 ## Running tests
 
+The repository is one npm workspace:
+
 ```bash
-cd packages/core
 npm ci
 npm test
 npm run typecheck
+```
+
+To run one package:
+
+```bash
+npm test --workspace @dnsmalla/loop-kit-core
 ```
 
 ## Boundary

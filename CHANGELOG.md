@@ -37,3 +37,9 @@
 - Converted the repository to an npm workspace.
 - `@dnsmalla/loop-kit-autotasks` now depends on `@dnsmalla/loop-kit-core` and imports its package subpaths.
 - CI installs and tests the workspace from one root lockfile.
+
+## [0.6.1] - 2026-12-10
+
+- Document workspace test commands and source-package consumption.
+- Export the core's public module entry points for host consumers.
+- Declare Node 22+ for every package.

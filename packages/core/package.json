@@ -1,6 +1,6 @@
 {
   "name": "@dnsmalla/loop-kit-core",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "description": "Pure Loop runner, stages, checks and run contracts, independent of the llm-ide UI.",
@@ -9,7 +9,19 @@
     "./agent-call": "./src/agent-call.ts",
     "./agent-run": "./src/agent-run.ts",
     "./protected": "./src/protected.ts",
-    "./types/fs": "./src/types/fs.ts"
+    "./types/fs": "./src/types/fs.ts",
+    "./model": "./src/model.ts",
+    "./store": "./src/store.ts",
+    "./runner": "./src/runner.ts",
+    "./run-manager": "./src/run-manager.ts",
+    "./run-command": "./src/run-command.ts",
+    "./stage-exec": "./src/stage-exec.ts",
+    "./templates": "./src/templates.ts",
+    "./check-only": "./src/check-only.ts",
+    "./factory": "./src/factory.ts",
+    "./stage-guard": "./src/stage-guard.ts",
+    "./history": "./src/history.ts",
+    "./worktree-run": "./src/worktree-run.ts"
   },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.*",
@@ -18,5 +30,8 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
