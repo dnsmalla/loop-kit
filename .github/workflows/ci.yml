@@ -1,13 +1,13 @@
-name: Loop core
+name: loop-kit packages
 
 on:
   push:
     paths:
-      - 'packages/core/**'
+      - 'packages/**'
       - '.github/workflows/ci.yml'
   pull_request:
     paths:
-      - 'packages/core/**'
+      - 'packages/**'
       - '.github/workflows/ci.yml'
 
 jobs:

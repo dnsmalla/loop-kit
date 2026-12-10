@@ -25,3 +25,9 @@
 ## [0.5.0] - 2026-12-09
 
 - Added `packages/generator`: host-neutral Loop specifications, a professional baseline process and validation.
+
+## [0.5.1] - 2026-12-10
+
+- Align package versions with the repository release.
+- CI now watches and tests every package under `packages/`.
+- Document the Auto Tasks and generator packages.

@@ -8,10 +8,13 @@ Tauri commands, Factory/Controller UI or host-specific plumbing. Those live in t
 ## Layout
 
 ```text
-packages/core/   pure Loop runner, stages, checks, records and contracts
+packages/core/       pure Loop runner, stages, checks, records and contracts
+packages/autotasks/  cron, due, schedules, run planning and read-only policy
+packages/generator/  LoopSpec, professional baseline generation and validation
 ```
 
-The llm-ide desktop keeps its Loop and Auto Tasks screens in `ui/screens/` and consumes `packages/core`.
+The llm-ide desktop keeps its Loop and Auto Tasks screens in `ui/screens/` and consumes
+`packages/core`, `packages/autotasks` and `packages/generator`.
 The host adapter supplies filesystem, agent, git, approvals, project and event capabilities.
 
 ## Running tests
@@ -34,7 +37,6 @@ npm run typecheck
 ## Roadmap
 
 1. `packages/contracts` — versioned Loop and Auto Task schemas.
-2. `packages/autotasks` — cron, due, schedules and run planning.
-3. `packages/settings` — defaults, templates and validation.
-4. `packages/catalog` + `packages/generator` — professional loop generation.
-5. Optional host-agnostic UI only after a `LoopHost` contract exists.
+2. `packages/settings` — defaults, templates and validation.
+3. `packages/catalog` — a versioned professional loop catalog.
+4. Optional host-agnostic UI only after a `LoopHost` contract exists.
