@@ -44,3 +44,15 @@ test("validation treats the spec as untrusted input", () => {
     assert.ok(got.includes(p), p);
   }
 });
+
+test("validation stops at the stage cap, never throws, and a ship stage needs a gate", () => {
+  const paths = (spec, opts = { allowedVerify: "npm test" }) => validateLoopSpec(spec, opts).map((i) => i.path);
+  const huge = generateLoop({ id: "x", goal: "g", testCommand: "npm test" });
+  huge.stages = new Array(1e6);
+  assert.ok(validateLoopSpec(huge).length < 100, "hostile input is not walked past the cap");
+  assert.deepEqual(paths({ get id() { throw new Error("boom"); } }), [""]);
+  assert.ok(paths(generateLoop({ id: "x", goal: "g" }), { allowedVerify: 5 }).every((p) => p !== ""), "a non-string allowedVerify is ignored, not thrown on");
+  const ungated = generateLoop({ id: "x", goal: "g", testCommand: "npm test" });
+  delete ungated.stages[5].gate;
+  assert.ok(paths(ungated).includes("stages[5].gate"));
+});

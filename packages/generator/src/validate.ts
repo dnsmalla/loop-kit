@@ -33,6 +33,15 @@ function unknownKeys(o: Record<string, unknown>, allowed: ReadonlySet<string>, p
  * type-checked, nothing throws, and the result is the list of problems (empty = valid).
  */
 export function validateLoopSpec(spec: unknown, options: ValidateOptions = {}): LoopIssue[] {
+  try {
+    return check(spec, options);
+  } catch {
+    // A getter or proxy that throws is not a spec (JSON never yields one); answer with an issue, never an exception.
+    return [{ path: "", message: "the loop spec could not be read" }];
+  }
+}
+
+function check(spec: unknown, options: ValidateOptions): LoopIssue[] {
   const issues: LoopIssue[] = [];
   if (!isRecord(spec)) return [{ path: "", message: "a loop spec must be an object" }];
   unknownKeys(spec, SPEC_KEYS, "", issues);
@@ -47,10 +56,10 @@ export function validateLoopSpec(spec: unknown, options: ValidateOptions = {}): 
   const stages = Array.isArray(spec.stages) ? spec.stages : null;
   if (stages === null || stages.length === 0) issues.push({ path: "stages", message: "a loop needs at least one stage" });
   else if (stages.length > MAX_STAGES) issues.push({ path: "stages", message: `at most ${MAX_STAGES} stages` });
-  const allowedVerify = options.allowedVerify?.trim() || null;
+  const allowedVerify = typeof options.allowedVerify === "string" ? options.allowedVerify.trim() || null : null;
   const ids = new Set<string>();
   const valid: { kind: string; readOnly: boolean; verify: boolean }[] = [];
-  for (const [i, stage] of (stages ?? []).entries()) {
+  for (const [i, stage] of (stages ?? []).slice(0, MAX_STAGES).entries()) {
     const at = `stages[${i}]`;
     if (!isRecord(stage)) { issues.push({ path: at, message: "a stage must be an object" }); continue; }
     unknownKeys(stage, STAGE_KEYS, at, issues);
@@ -64,6 +73,7 @@ export function validateLoopSpec(spec: unknown, options: ValidateOptions = {}): 
     if (stage.gate !== undefined && (typeof stage.gate !== "string" || !GATES.has(stage.gate))) issues.push({ path: `${at}.gate`, message: `gate must be one of ${[...GATES].join(", ")}` });
     if (stage.readOnly !== undefined && typeof stage.readOnly !== "boolean") issues.push({ path: `${at}.readOnly`, message: "readOnly must be true or false" });
     const readOnly = stage.readOnly === true;
+    if (kind === "ship" && stage.gate !== "human" && stage.gate !== "approval") issues.push({ path: `${at}.gate`, message: "a ship stage needs a human or approval gate" });
     if (kind !== null && READ_ONLY_KINDS.has(kind) && !readOnly) issues.push({ path: `${at}.readOnly`, message: `a ${kind} stage must be read-only` });
     if (stage.verify !== undefined) {
       if (typeof stage.verify !== "string" || allowedVerify === null || stage.verify.trim() !== allowedVerify) {
