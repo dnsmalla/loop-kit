@@ -1,8 +1,8 @@
 // The read-only revert for Auto Tasks: a read-only task may change files only to report, so its edits are reverted.
 // Uses the Loop's revert rule (protected.ts `revertPlan`): nothing is reverted when a path had uncommitted changes
 // before the run, so the user's own edits are never discarded.
-import { revertPlan } from "../../core/src/protected.ts";
-import type { WriteCheck } from "../../core/src/agent-call.ts";
+import { revertPlan } from "@dnsmalla/loop-kit-core/protected";
+import type { WriteCheck } from "@dnsmalla/loop-kit-core/agent-call";
 
 /** The write check for a read-only task. `revert` is the host call (`loop_revert_paths`). */
 export function readOnlyCheck(revert: (paths: string[], created: string[]) => Promise<void>): WriteCheck {

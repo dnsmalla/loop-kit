@@ -31,3 +31,9 @@
 - Align package versions with the repository release.
 - CI now watches and tests every package under `packages/`.
 - Document the Auto Tasks and generator packages.
+
+## [0.6.0] - 2026-12-10
+
+- Converted the repository to an npm workspace.
+- `@dnsmalla/loop-kit-autotasks` now depends on `@dnsmalla/loop-kit-core` and imports its package subpaths.
+- CI installs and tests the workspace from one root lockfile.

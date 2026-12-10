@@ -1,8 +1,8 @@
 // Run one custom Auto Task through the same core agent endpoint the built-in tasks use. Kept free of React so the
 // page and the shell-level scheduler share exactly one path.
-import { guardedAgentCall, type AgentWrites } from "../../core/src/agent-call.ts";
+import { guardedAgentCall, type AgentWrites } from "@dnsmalla/loop-kit-core/agent-call";
 import { readOnlyCheck } from "./read-only.ts";
-import { agentRunSucceeded } from "../../core/src/agent-run.ts";
+import { agentRunSucceeded } from "@dnsmalla/loop-kit-core/agent-run";
 import { customTaskRunnable, customTaskMessage, CUSTOM_IMPLEMENT_MESSAGE, type CustomAutoTask } from "./custom.ts";
 import type { Resolve } from "./usage.ts";
 import { decideRun, resolvePath } from "./usage.ts";

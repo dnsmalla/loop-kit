@@ -1,7 +1,7 @@
 // The project's agent skills for the Auto Task skill picker, mirroring the Mac's AutoTaskSkillCatalog: every folder
 // under `.claude/skills/` with a SKILL.md, named by its frontmatter `name` (the folder name when missing). The
 // code-applying skills are excluded: only the Loop runs those, with its batch and repair safety.
-import type { FsApi } from "../../core/src/types/fs.ts";
+import type { FsApi } from "@dnsmalla/loop-kit-core/types/fs";
 
 export interface ProjectSkill { name: string; description: string }
 

@@ -1,6 +1,6 @@
 {
   "name": "@dnsmalla/loop-kit-autotasks",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Auto Task schedules, due rules, run planning and read-only policy.",
@@ -14,5 +14,8 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "@dnsmalla/loop-kit-core": "0.6.0"
   }
 }
