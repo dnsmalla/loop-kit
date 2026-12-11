@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Core: `startRefusal` refuses a task on a loop with no enabled AI step (`takesTask`), so a run is no longer "passed" after ignoring it.
+- Core: a run with the issue trail off no longer logs "issue trail: no issue"; the "(see the line above)" hint is gone.
 - Generator: `validateLoopSpec(spec, { allowedVerify })` now treats the spec as untrusted input. It never throws,
   checks every field's type, the stage `kind` and `gate` enums, slug ids, read-only plan and review stages, bounded
   whole-number limits and unknown fields, and accepts a `verify` command only when it is the host's own test command.

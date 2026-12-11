@@ -300,9 +300,11 @@ async function runPrepared(d: LoopRunDeps, host: LoopRunHost, c: LoopRunContext,
       repo: trailRepo,
       process: target.name, runId, goal: target.goal, steps: target.config.stages.filter((st) => st.enabled).map((st) => st.name),
     });
+    // With the trail off, trailForRun tries nothing, so there is nothing to report.
     if (trail) c.log(`issue trail: ${trail.target.repo}#${trail.target.number}`);
+    else if (target.config.issueTrail !== true) { /* off: no line */ }
     else if (!trailRepo) c.log(`issue trail: no issue — ${activeRun?.repo ?? p.workRoot ?? projectRoot} is not mapped in Settings → Repositories`);
-    else c.log(`issue trail: no issue — ${trailRepo.provider} ${trailRepo.slug} could not be opened (see the line above)`);
+    else c.log(`issue trail: no issue — ${trailRepo.provider} ${trailRepo.slug} could not be opened`);
     // The runner and the stage executor both log through this, so the run archive holds the whole log.
     const followLog = (line: string) => { archiveLog.push(line); c.log(line); };
     const models = createModelTracker(d.core, runConfig.repairModel);
