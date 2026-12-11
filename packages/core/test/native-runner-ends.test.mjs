@@ -66,3 +66,24 @@ test("a Stop that lands after a stage's start but before its call never runs tha
   assert.equal(out.cancelled, true);
   assert.equal(out.statusSummary, "run cancelled");
 });
+
+test("an advisory stage that times out does not end the run: the next blocking stage still runs", async () => {
+  const ran = [];
+  const out = await runNativeLoop(cfg([stage("a", "A", { severity: "advisory" }), stage("b", "B")]), {
+    async runStage(s) { ran.push(s.id); return s.id === "a" ? { ok: false, output: "slow", timedOut: true, timeoutSecs: 60 } : { ok: true, output: "" }; },
+    async repair() { throw new Error("no repair"); }, log() {},
+  });
+  assert.deepEqual(ran, ["a", "b"]);
+  assert.equal(out.passed, true, out.statusSummary);
+});
+
+test("a Stop during a timed-out stage reports the run as cancelled, not as timed out", async () => {
+  let cancelled = false;
+  const out = await runNativeLoop(cfg([stage("a", "A")]), {
+    isCancelled: () => cancelled,
+    async runStage() { cancelled = true; return { ok: false, output: "Timed out after 600 s.", timedOut: true, timeoutSecs: 600 }; },
+    async repair() { throw new Error("no repair"); }, log() {},
+  });
+  assert.equal(out.cancelled, true);
+  assert.equal(out.statusSummary, "run cancelled");
+});

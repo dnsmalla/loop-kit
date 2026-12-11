@@ -454,8 +454,10 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       iterationOutcomes.push(outcome);
       deps.onProgress?.({ type: "stage-result", stage, ok: result.ok, iteration, durationMs: outcome.durationMs ?? 0, costUsd: result.usage?.costUsd });
       deps.log(`${result.ok ? "✓" : "✗"} ${stage.name}: ${result.ok ? "passed" : "failed"}`);
-      // A timeout is not a failure a repair can fix: the run ends here, with the limit named.
-      if (result.timedOut) {
+      // A timeout is not a failure a repair can fix: a blocking stage ends the run here, with the limit named.
+      // An advisory one falls through like any other advisory failure. A Stop during the stage wins over the timeout.
+      if (result.timedOut && deps.isCancelled?.()) return cancelledOutcome();
+      if (result.timedOut && stage.severity === "blocking") {
         iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
         return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: stage, statusSummary: `${stage.name} timed out after ${result.timeoutSecs ?? "?"} s` };
       }
@@ -471,7 +473,10 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (result.ok && codeGroup && groupHead && deps.reviewStep && !reviews.closed.has(groupHead.id)) reviewDue.add(codeGroup.closerId);
       if (result.ok && codeGroup && deps.codeChanged) groupCodeChanged.set(codeGroup.closerId, await Promise.resolve().then(() => deps.codeChanged?.() ?? null).catch(() => null));
       // A passed last stage ends the run as passed, so the ceiling applies only when more has to run or this one failed.
-      if (config.maxCostUsd !== null && spentUsd >= config.maxCostUsd && (!result.ok || stages.indexOf(stage) < stages.length - 1)) {
+      // A review still due after this stage (its group's Verify closer, or an in-place review) also has to run.
+      const groupCloserId = codeGroup?.closerId ?? verifyGroup?.closerId;
+      const reviewAfter = baseline !== undefined || (groupCloserId !== undefined && reviewDue.has(groupCloserId));
+      if (config.maxCostUsd !== null && spentUsd >= config.maxCostUsd && (!result.ok || stages.indexOf(stage) < stages.length - 1 || reviewAfter)) {
         return { passed: false, iterationsUsed, stages: outcomes, iterations, failedStage: stage, statusSummary: `cost ceiling reached ($${spentUsd.toFixed(2)} of $${config.maxCostUsd})`, costUsd: spentUsd };
       }
       // Only a passed step is reviewed: a failed one goes through the stage's own repair path instead.

@@ -81,10 +81,11 @@ export async function schedulePass(d: ScheduleDeps): Promise<void> {
   const skip = (message: string) => { d.tell(message); d.log(message); };
   let load: LoopLoad;
   // A switch while loop.json was read rejects the read (no_project); that schedule is simply no longer the open one.
-  try { load = await d.loadLoops(root); } catch (e) { if (d.projectRoot() !== root) return; skip(`The schedule fired, but the loop file could not be read: ${e instanceof Error ? e.message : String(e)}`); return; }
+  try { load = await d.loadLoops(root); } catch (e) { if (d.projectRoot() !== root) return; deferred = null; skip(`The schedule fired, but the loop file could not be read: ${e instanceof Error ? e.message : String(e)}`); return; }
   // The project was closed or switched while loop.json was read: this schedule is no longer the open one.
   if (d.projectRoot() !== root) return;
-  if (load.kind === "corrupt") { skip(`The schedule fired, but the loop file could not be read: ${load.message}`); return; }
+  // An unreadable file also drops a deferred start, so its notice is not repeated on every 30 s pass.
+  if (load.kind === "corrupt") { deferred = null; skip(`The schedule fired, but the loop file could not be read: ${load.message}`); return; }
   const scheduled = (load.kind === "ok" ? load.store.loops : []).filter((l) => l.runsOnSchedule);
   if (scheduled.length === 0) { deferred = null; skip("The schedule fired, but no loop is marked Run on schedule."); return; }
   if (d.runActive(root)) {

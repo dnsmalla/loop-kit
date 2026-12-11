@@ -927,6 +927,24 @@ test("loopback: a ceiling reached inside the review ends the run", async () => {
   assert.deepEqual(ran, ["impl", "v"]);
 });
 
+test("loopback: a passed last stage that crosses the ceiling does not skip the review that is still due", async () => {
+  let reviews = 0;
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify], { maxCostUsd: 1 }), base({
+    async runStage() { return { ok: true, output: "", usage: { costUsd: 0.6 } }; }, repair: noRepair,
+    async reviewStep() { reviews += 1; return { verdict: "approve", findings: "" }; },
+  }));
+  assert.equal(out.passed, false, "the run does not pass with its review still owed");
+  assert.match(out.statusSummary, /^cost ceiling reached/);
+  assert.equal(reviews, 0, "no review starts past the ceiling");
+  const inPlace = await runNativeLoop(cfg([reviewed("a", "A")], { maxCostUsd: 1 }), base({
+    async runStage() { return { ok: true, output: "", usage: { costUsd: 2 } }; },
+    async reviewStep() { reviews += 1; return { verdict: "approve", findings: "" }; },
+  }));
+  assert.equal(inPlace.passed, false, "an in-place review still owed also keeps the run from passing");
+  assert.match(inPlace.statusSummary, /^cost ceiling reached/);
+  assert.equal(reviews, 0);
+});
+
 test("loopback: the wall clock ends a looping run as stopped", async () => {
   const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify], { wallClockBudgetSeconds: 0.001, consecutiveFailureStop: 5 }), base({
     async runStage(s) { if (s.id === "v") { await new Promise((r) => setTimeout(r, 5)); return { ok: false, output: "no" }; } return { ok: true, output: "" }; }, repair: noRepair,
