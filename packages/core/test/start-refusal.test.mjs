@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { startRefusal, resolveLoop } from "../src/run-manager-loop.ts";
+import { startRefusal, takesTask, resolveLoop } from "../src/run-manager-loop.ts";
 import { encodeProjectStore, decodeProjectStore } from "../src/model.ts";
 import { factoryLoop, initialProjectStore } from "../src/templates.ts";
 import { FACTORY_TEMPLATE } from "../src/factory.ts";
@@ -8,6 +8,11 @@ import { DEFAULT_LOOP_SPECS } from "../src/defaults.generated.ts";
 
 const store = initialProjectStore("npm test");
 const byKey = (key) => store.loops.find((l) => l.defaultKey === key);
+const withSkill = (enabled) => {
+  const r = byKey("regression");
+  return { ...r, config: { ...r.config, stages: [...r.config.stages, { ...r.config.stages[0], id: "skill-t", kind: "skill", skillId: "skills/test-gap-writer", name: "Gaps", enabled }] } };
+};
+
 const mainLoop = store.loops.find((l) => l.defaultKey === null);
 
 test("a loop that is ready to run has no refusal, scheduled or not", () => {
@@ -30,13 +35,37 @@ test("a manual-only loop is refused for a scheduled start, with neutral wording 
 });
 
 test("a one-item loop without a task is refused; with a task it may start; neither wording names the schedule", () => {
-  const one = { ...byKey("regression"), config: { ...byKey("regression").config, workMode: "one" } };
+  const one = { ...withSkill(true), config: { ...withSkill(true).config, workMode: "one" } };
   const unattended = startRefusal(one, { scheduled: true, task: null });
   assert.match(unattended, /does not start unattended\./);
   assert.doesNotMatch(unattended, /schedule/);
   assert.match(startRefusal(one, { scheduled: false }), /type the task and press ▶ Run/);
   assert.equal(startRefusal(one, { scheduled: false, task: "  fix the parser  " }), null);
   assert.equal(startRefusal(one, { scheduled: true, task: "fix the parser" }), null);
+});
+
+test("a task on a loop with no enabled AI step is refused; without a task it starts", () => {
+  const r = byKey("regression");
+  assert.equal(r.config.stages.some((s) => s.kind === "skill"), false);
+  assert.equal(startRefusal(r, { scheduled: false, task: "make a 3D image" }), `“${r.name}” has no AI step, so it cannot do a task. Run it without a task, or add an AI step on the Loop page.`);
+  assert.equal(startRefusal(r, { scheduled: false, task: null }), null);
+  assert.match(startRefusal(withSkill(false), { scheduled: false, task: "x" }), /has no AI step/);
+  assert.equal(startRefusal(withSkill(true), { scheduled: false, task: "x" }), null);
+  assert.equal(takesTask(withSkill(true)), true);
+  assert.equal(takesTask(withSkill(false)), false);
+});
+
+test("workMode one with no AI step is refused with a task, and still asks for the task without one", () => {
+  const r = byKey("regression");
+  const one = { ...r, config: { ...r.config, workMode: "one" } };
+  assert.match(startRefusal(one, { scheduled: false, task: "x" }), /has no AI step/);
+  assert.match(startRefusal(one, { scheduled: false }), /type the task and press ▶ Run/);
+});
+
+test("the Factory loop is not refused for having no AI step", () => {
+  const f = factoryLoop("npm test");
+  const noAi = { ...f, config: { ...f.config, stages: f.config.stages.filter((s) => s.kind !== "skill") } };
+  assert.doesNotMatch(String(startRefusal(noAi, { scheduled: false, task: "x" })), /no AI step/);
 });
 
 test("an unsupported enabled stage is refused by name", () => {

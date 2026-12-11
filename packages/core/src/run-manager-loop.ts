@@ -165,6 +165,11 @@ export async function resolveLoop(c: LoopRunContext): Promise<LoopDefinition | {
   return "error" in n ? { refusal: n.error } : { ...target, inputPath: n.path };
 }
 
+/** True when an enabled step reads the run's task; only a skill step puts it in its message (stage-exec runSkill). */
+export function takesTask(loop: LoopDefinition): boolean {
+  return loop.config.stages.some((s) => s.enabled && s.kind === "skill");
+}
+
 /**
  * The Loop-side refusal a run would get before it asks for approval, or null when it may start. Pure: the Controller
  * calls it to refuse before it asks, and the run start calls it too. `scheduled` only gates the manual-only check.
@@ -174,6 +179,10 @@ export function startRefusal(loop: LoopDefinition, o: { scheduled: boolean; task
   const task = o.task?.trim() || undefined;
   if (isOneItemRun(loop.config.workMode, task, false) && !task) {
     return o.scheduled ? `“${loop.name}” is set to one item you name, and no task was given; it does not start unattended.` : `“${loop.name}” is set to one item you name: type the task and press ▶ Run.`;
+  }
+  // A task given to a loop with no AI step would be ignored and the run would still pass.
+  if (!isFactoryLoop(loop) && isOneItemRun(loop.config.workMode, task, false) && !takesTask(loop)) {
+    return `“${loop.name}” has no AI step, so it cannot do a task. Run it without a task, or add an AI step on the Loop page.`;
   }
   const unsupported = loop.config.stages.find((s) => s.enabled && !isNativeRunnable(s));
   if (unsupported) return `“${unsupported.name}” is a ${unsupported.kind} stage; it cannot run yet.`;
