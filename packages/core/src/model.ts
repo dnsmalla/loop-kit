@@ -272,7 +272,7 @@ export function decodeProjectStore(v: unknown): LoopProjectStore | null {
     return { schemaVersion: Math.max(version, 0), loops };
   }
   if (Array.isArray(v.stages)) {
-    return { schemaVersion: LOOP_SCHEMA_VERSION, loops: [{ id: crypto.randomUUID(), name: "Main Loop", isPrimary: true, goal: null, acceptanceCriteria: null, scopeGlobs: [], inputPath: "", defaultKey: null, runsOnSchedule: true, config: decodeConfig(v) }] };
+    return { schemaVersion: LOOP_SCHEMA_VERSION, loops: [{ id: crypto.randomUUID(), name: "Main Loop", isPrimary: true, goal: "General work on this project, step by step.", acceptanceCriteria: "The requested work is done and the project's checks pass.", scopeGlobs: [], inputPath: "", defaultKey: null, runsOnSchedule: true, config: decodeConfig(v) }] };
   }
   return null;
 }

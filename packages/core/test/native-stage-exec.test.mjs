@@ -315,8 +315,9 @@ test("a loop that stops at max iterations names the protected-file undo of the s
   const s = stage();
   const loop = regressionLoopOf(s);
   const deps = createStageDeps(ctx, loop);
-  const out = await runNativeLoop({ ...loop.config, maxIterations: 1 }, { ...deps, runStage: async () => ({ ok: false, output: "1 failing" }), log() {} });
-  assert.equal(out.statusSummary, `max iterations (1) reached; its last repair edited a protected file, which was undone: ${TEST_PATH}`);
+  // Iteration 1 is repaired (the edit is undone); iteration 2, the last, fails and is not repaired, so the end names the undo.
+  const out = await runNativeLoop({ ...loop.config, maxIterations: 2 }, { ...deps, runStage: async () => ({ ok: false, output: "1 failing" }), log() {} });
+  assert.equal(out.statusSummary, `max iterations (2) reached; its last repair edited a protected file, which was undone: ${TEST_PATH}`);
   assert.notEqual(out.blocked, true);
 });
 
@@ -329,12 +330,12 @@ test("an undone-edit note is given to one repair only: a later repair and a late
   const s = stage();
   const loop = regressionLoopOf(s);
   const deps = createStageDeps(ctx, loop);
-  // Three repairs: the first is undone, the second is a clean attempt (it gets the note once), the third must not.
+  // Two repairs fit before the last iteration (the last failure is not repaired): the first is undone, the second is a
+  // clean attempt that gets the note once.
   const config = { ...loop.config, maxRepairsPerStage: 3, maxIterations: 4, consecutiveFailureStop: 9 };
   const out = await runNativeLoop(config, { ...deps, runStage: async () => ({ ok: false, output: "1 failing" }), log() {} });
-  assert.equal(bodies.length, 3);
+  assert.equal(bodies.length, 2);
   assert.match(bodies[1].message, /Your last attempt edited a protected file/);
-  assert.equal(/edited a protected file/.test(bodies[2].message), false, "the note was consumed by the attempt it informed");
   // maxIterations is clamped to 3, so the run ends at the iteration cap here; the stale note must not decorate that end.
   assert.equal(out.statusSummary, "max iterations (3) reached", "a later end carries no stale undo");
 });
@@ -1749,4 +1750,27 @@ test("Test Setup's newly created test files and pytest.ini are its job; anything
   const edit = await run("skills/test-structure-setup", ["package.json", ...created], created);
   assert.equal(edit.calls.some(([c, a]) => c === "loop_revert_paths" && a.paths.includes("package.json")), true);
   assert.equal(edit.calls.some(([c, a]) => c === "loop_revert_paths" && a.paths.includes("pytest.ini")), false);
+});
+
+test("a Stop already recorded before a shell stage's host call starts no process", async () => {
+  const { host, calls } = fakeHost({ loop_run_stage: { exitCode: 0, stdout: "ok", stderr: "", timedOut: false } });
+  const { ctx } = ctxOf({ host, isCancelled: () => true });
+  const s = stage();
+  assert.deepEqual(await createStageDeps(ctx, loopOf([s])).runStage(s, []), { ok: false, output: "Stage cancelled.", timedOut: false, cancelled: true });
+  assert.equal(calls.filter(([c]) => c === "loop_run_stage").length, 0);
+});
+
+test("a timed-out shell stage names the limit it ran under: the stage's own, else the host's 600 s default", async () => {
+  const { host } = fakeHost({ loop_run_stage: { exitCode: null, stdout: "", stderr: "", timedOut: true } });
+  const { ctx } = ctxOf({ host });
+  const s = stage();
+  const dflt = await createStageDeps(ctx, loopOf([s])).runStage(s, []);
+  assert.equal(dflt.ok, false);
+  assert.equal(dflt.timedOut, true);
+  assert.equal(dflt.timeoutSecs, 600);
+  assert.equal(dflt.output, "Timed out after 600 s.");
+  const own = stage({ timeoutSeconds: 60 });
+  const set = await createStageDeps(ctx, loopOf([own])).runStage(own, []);
+  assert.equal(set.timeoutSecs, 60);
+  assert.equal(set.output, "Timed out after 60 s.");
 });

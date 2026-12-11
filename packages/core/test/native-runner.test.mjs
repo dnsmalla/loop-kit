@@ -94,16 +94,18 @@ test("a cheap deterministic stage (testMap/codeGraph) gets one direct, no-repair
     assert.equal(runs, 2, "no extra recheck call for a non-deterministic-kind stage");
   }
   // At the last allowed iteration there is no iteration slot left for a `continue` to land on if the recheck passed,
-  // so a cheap deterministic stage gets no recheck there either — same stop as without this change.
+  // so a cheap deterministic stage gets no recheck there either. A failure there is not repaired either (no iteration
+  // is left to verify the repair), so the run ends as max iterations.
   {
-    let runs = 0;
+    let runs = 0, repairs = 0;
     const out = await runNativeLoop(cfg([stage("a", "A", { kind: "testMap" })], { maxIterations: 2, maxRepairsPerStage: 5, consecutiveFailureStop: 2 }), {
       async runStage() { runs += 1; return { ok: false, output: "same" }; },
-      async repair() { return { ok: true, output: "repaired" }; }, log() {},
+      async repair() { repairs += 1; return { ok: true, output: "repaired" }; }, log() {},
     });
     assert.equal(out.passed, false);
-    assert.match(out.statusSummary, /A failed 2 times without improvement/);
+    assert.match(out.statusSummary, /max iterations \(2\) reached/);
     assert.equal(runs, 2, "no recheck call: no iteration is left to continue into if it had passed");
+    assert.equal(repairs, 1, "the last iteration's failure is not repaired");
   }
 });
 

@@ -46,8 +46,8 @@ export interface ScheduleDeps {
   start(projectRoot: string, item: RunItem): void;
   /** A line for the Loop page's notice, when it is open. */
   tell(message: string): void;
-  /** A line that outlives the Loop page, for a skipped scheduled run. */
-  notify(message: string): void;
+  /** A line for the log, for a skipped scheduled run. Not the run notice: that one belongs to the run that was refused. */
+  log(message: string): void;
   valid(cron: string): boolean;
   matches(cron: string, now: Date): boolean;
   setInterval(fn: () => void, ms: number): number;
@@ -67,14 +67,18 @@ export function saveSchedule(storage: ScheduleStorage, projectRoot: string, cron
   try { storage.setItem(scheduleKey(projectRoot), JSON.stringify({ cron: cron.trim(), last: prev.cron === cron.trim() ? prev.last : "" })); } catch { /* session only */ }
 }
 
+/** The project whose fire found a run active: its loops start on the first pass after that run ends (same schedule only). */
+let deferred: string | null = null;
+
 /** One pass for one project: records the minute, and when the schedule fires starts every loop marked "Run on schedule". */
 export async function schedulePass(d: ScheduleDeps): Promise<void> {
   const root = d.projectRoot();
   if (!root) return;
+  if (deferred !== null && (deferred !== root || !loadSchedule(d.storage, root).cron)) deferred = null;
   const { fire, next } = scheduleTick(loadSchedule(d.storage, root), d.now(), d.valid, d.matches);
   if (next) { try { d.storage.setItem(scheduleKey(root), JSON.stringify(next)); } catch { /* session only */ } }
-  if (!fire) return;
-  const skip = (message: string) => { d.tell(message); d.notify(message); };
+  if (!fire && deferred !== root) return;
+  const skip = (message: string) => { d.tell(message); d.log(message); };
   let load: LoopLoad;
   // A switch while loop.json was read rejects the read (no_project); that schedule is simply no longer the open one.
   try { load = await d.loadLoops(root); } catch (e) { if (d.projectRoot() !== root) return; skip(`The schedule fired, but the loop file could not be read: ${e instanceof Error ? e.message : String(e)}`); return; }
@@ -82,8 +86,15 @@ export async function schedulePass(d: ScheduleDeps): Promise<void> {
   if (d.projectRoot() !== root) return;
   if (load.kind === "corrupt") { skip(`The schedule fired, but the loop file could not be read: ${load.message}`); return; }
   const scheduled = (load.kind === "ok" ? load.store.loops : []).filter((l) => l.runsOnSchedule);
-  if (scheduled.length === 0) { skip("The schedule fired, but no loop is marked Run on schedule."); return; }
-  if (d.runActive(root)) { skip("The schedule fired while a run is active; scheduled loops were skipped."); return; }
+  if (scheduled.length === 0) { deferred = null; skip("The schedule fired, but no loop is marked Run on schedule."); return; }
+  if (d.runActive(root)) {
+    // Not dropped: the loops start on the first pass after the active run has ended.
+    deferred = root;
+    if (fire) skip("The schedule fired while a run is active; its loops start when that run ends.");
+    else d.log("The schedule's loops are still waiting for the active run to end.");
+    return;
+  }
+  deferred = null;
   d.tell(`Schedule fired: running ${scheduled.length} loop(s).`);
   for (const l of scheduled) {
     if (isFactoryLoop(l)) { skip(`“${l.name}” is a Factory loop: start it with ▶ Run and pick a work item.`); continue; }

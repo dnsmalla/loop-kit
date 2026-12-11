@@ -708,7 +708,7 @@ async function executeLoopRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, req
     try {
       const o = done.outcome;
       d.onRunFinished?.({
-        runId: run.live.runId, itemKey: run.item.key, projectRoot: run.live.projectRoot, mode: run.live.mode, statusCode: runStatusCode(o), statusSummary: o.statusSummary,
+        runId: run.live.runId, itemKey: run.item.key, projectRoot: run.live.projectRoot, mode: run.live.mode, statusCode: runStatusCode({ ...o, awaitingReview: done.awaitingReview }), statusSummary: done.statusSummary,
         item: run.item, steps: summarizeSteps(o.stages), stepReviews: countStepReviews(o.stepReviews),
         durationSeconds: (d.now().getTime() - loopStarted.getTime()) / 1000, costUsd: o.costUsd ?? null, shipLine: "",
       });
@@ -738,6 +738,8 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   const token = await d.approve(loop.id);
   if (token === null) { fail(run, "The Factory loop's commands were not approved; the run did not start."); return null; }
   if (run.cancelled) { log("Run cancelled before it started."); return null; }
+  // A resumed or continued run keeps its run id, so a Stop left from its last run would still stop it (loop_run_begin).
+  if (run.reuse) await d.host("loop_run_begin", { runId: run.live.runId });
   const info = run.reuse ? await findWorktree(d, run.live.runId) : await prepareWorktree(d, run);
   if (!info) { fail(run, `The worktree of run ${run.live.runId} no longer exists; the run did not start.`); return null; }
   run.logWriter = createRunLogWriter(fs, runLogPath(run.live.runId), run.live.log);

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { prepareLoopRun } from "../src/run-start.ts";
+import { startRefusal } from "../src/run-manager-loop.ts";
 import { loopBranchSlug } from "../src/worktree-run.ts";
 import { configWithSetup } from "../src/loop-setup.ts";
 import { factoryLoop, initialProjectStore } from "../src/templates.ts";
@@ -48,19 +49,12 @@ function make(over = {}) {
 const input = (over = {}) => ({ target: plain, scheduled: false, start: null, command: undefined, oneItem: false, useWorktree: true, projectRoot: ROOT, workRoot: ROOT, workRelative: "", ...over });
 const hostCalls = (calls) => calls.filter((c) => c.startsWith("host:"));
 
-test("a loop with no enabled step (the empty Main Loop) is refused before approval and any host call", async () => {
+test("a loop with no enabled step (the empty Main Loop) is refused by startRefusal, which runs before any approval", () => {
   const main = store.loops.find((l) => l.defaultKey === null);
   assert.equal(main.config.stages.length, 0, "the default Main Loop starts empty");
-  const { deps, calls, state } = make();
-  const r = await prepareLoopRun(deps, input({ target: main }));
-  assert.equal(r.ok, false);
-  assert.match(r.notice, /has no enabled steps/);
-  assert.deepEqual(hostCalls(calls), []);
-  assert.ok(!calls.some((c) => c.startsWith("approve")), "no approval dialog for a loop that cannot run");
-  assert.equal(state.starting, false);
-  const off = make();
+  assert.match(startRefusal(main, { scheduled: false }), /has no enabled steps/);
   const disabled = { ...plain, config: { ...plain.config, stages: plain.config.stages.map((st) => ({ ...st, enabled: false })) } };
-  assert.match((await prepareLoopRun(off.deps, input({ target: disabled }))).notice, /has no enabled steps/);
+  assert.match(startRefusal(disabled, { scheduled: false }), /has no enabled steps/);
 });
 
 test("a missing input folder refuses before any worktree call and releases the guard", async () => {
@@ -280,11 +274,7 @@ test("a loop without a worktree takes no host call and keeps the guard", async (
   assert.deepEqual(r.logLines, [`▶ ${plain.name}`, ""]);
 });
 
-test("a Test loop with no enabled shell step is refused before approval", async () => {
-  const { deps, calls } = make();
+test("a Test loop with no enabled shell step is refused by startRefusal before approval", () => {
   const target = { ...plain, defaultKey: "test", config: { ...plain.config, stages: [{ ...plain.config.stages[0], kind: "skill", skillId: "skills/test-gap-writer", process: "test.write", enabled: true }] } };
-  const r = await prepareLoopRun(deps, input({ target }));
-  assert.equal(r.ok, false);
-  assert.match(r.notice, /has no test command/);
-  assert.ok(!calls.includes("approveLoop"));
+  assert.match(startRefusal(target, { scheduled: false }), /has no test command/);
 });

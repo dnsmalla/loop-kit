@@ -505,3 +505,14 @@ test("a missing manifest is still an actual absence (null) for the run", async (
   const fs = { async read() { throw missing; }, async list() { throw missing; } };
   assert.equal(await detectRunTestCommand(fs, () => {}), null);
 });
+
+test("a resumed Factory run clears the Stop left from its last run before it looks up its worktree (loop_run_begin)", async () => {
+  setup({ loadFactoryLoop: async () => byKey("factory") });
+  rm.startRun("/p", { key: "issue:9", source: "issue", id: "9", title: "Issue 9", body: "", repo: "", provider: null }, "continue", { runId: "r-old" });
+  await settle();
+  const names = world.calls.map(([c]) => c);
+  const begin = names.indexOf("loop_run_begin");
+  assert.ok(begin >= 0, names.join(","));
+  assert.deepEqual(world.calls[begin][1], { runId: "r-old" });
+  assert.ok(begin < names.indexOf("loop_worktree_list"), "cleared before the reused worktree is looked up");
+});

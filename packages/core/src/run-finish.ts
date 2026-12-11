@@ -100,7 +100,8 @@ export interface FinishInput {
 
 /** `stepReviewNote`: the step-review warning the MR must carry (empty when every step review approved). */
 export interface ManualShip { item: WorkItem; entry: LoopRunIndexEntry; diff: WorktreeDiff | null; reviewedPatchId: string | null; mergedMr: string | null; stepReviewNote: string }
-export interface FinishResult { manualShip: ManualShip | null }
+/** `awaitingReview`: the run was held for a person (the record and the listeners both say awaiting_review). */
+export interface FinishResult { manualShip: ManualShip | null; awaitingReview: boolean; /** The run record's statusSummary, so listeners see the same text the record has. */ statusSummary: string }
 
 /**
  * The end of one run, in this order: ONE diff read (ShipPanel gets it as a prop; two parallel reads race on the worktree's
@@ -156,10 +157,10 @@ export async function finishLoopRun(d: FinishDeps, i: FinishInput): Promise<Fini
       void d.readRuns().then(d.setRuns).catch(() => undefined);
     }
     // Held for review, or the shipper was blocked (secret scan, CI/hook files, large diff, no repository set up): the Ship panel is the manual path.
-    return { manualShip: done.panel ? manualShip(item) : null };
+    return { manualShip: done.panel ? manualShip(item) : null, awaitingReview: end === "hold", statusSummary: entry.statusSummary };
   }
   if (await saveRecord()) afterRecord();
   // A Factory run started here offers Ship for its work item.
-  if (activeRun && i.start && isFactory && outcome.passed && !outcome.cancelled && loop.config.openMergeRequest) return { manualShip: manualShip(i.start.item) };
-  return { manualShip: null };
+  if (activeRun && i.start && isFactory && outcome.passed && !outcome.cancelled && loop.config.openMergeRequest) return { manualShip: manualShip(i.start.item), awaitingReview: false, statusSummary: entry.statusSummary };
+  return { manualShip: null, awaitingReview: false, statusSummary: entry.statusSummary };
 }

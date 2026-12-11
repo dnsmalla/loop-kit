@@ -160,13 +160,15 @@ test("pause holds before a repair attempt, and Stop while held ends the run with
 });
 
 test("pause that is resumed lets the repair run after the hold", async () => {
+  // Two iterations: the repair is not started on the last one (see native-runner-ends), so the first failure is repaired.
   const order = [];
-  const out = await runNativeLoop(cfg([stage("a", "Test")], { maxIterations: 1 }), {
-    async runStage() { order.push("stage"); return { ok: false, output: "x" }; },
+  let runs = 0;
+  const out = await runNativeLoop(cfg([stage("a", "Test")], { maxIterations: 2 }), {
+    async runStage() { order.push("stage"); runs += 1; return { ok: runs > 1, output: "x" }; },
     async repair() { order.push("repair"); return { ok: true, output: "" }; }, log() {},
     async holdWhilePaused() { order.push("hold"); return "ok"; },
   });
-  assert.deepEqual(order, ["hold", "hold", "stage", "hold", "repair"]);
+  assert.deepEqual(order.slice(0, 5), ["hold", "hold", "stage", "hold", "repair"]);
   assert.equal(out.blocked, undefined);
 });
 

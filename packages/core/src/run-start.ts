@@ -4,7 +4,6 @@
 import type { LoopDefinition } from "./model.ts";
 import { isFactoryLoop, type WorkItem } from "./factory.ts";
 import { structureRefusal } from "./structure.ts";
-import { hasEnabledProcess, hasProcess } from "./processes.ts";
 import { copyStateIn } from "./run-end.ts";
 import { configWithSetup, isSetupStage } from "./loop-setup.ts";
 import { providerSaysMerged } from "./loop-branch.ts";
@@ -164,17 +163,11 @@ function headerLines(i: StartInput, info: RunInfo | null, leftoverFiles: number 
  * releases the guard itself. On success the guard is still held: the screen clears it when the run begins.
  */
 export async function prepareLoopRun(d: StartDeps, i: StartInput): Promise<StartResult> {
-  // A loop with no enabled step (the empty Main Loop) is refused before the approval dialog and before any worktree.
-  if (!i.target.config.stages.some((s) => s.enabled)) {
-    return refuse(d, `“${i.target.name}” has no enabled steps. Add or turn on a step on the Loop page, then run it.`, false);
-  }
+  // The Loop-side refusals (no enabled step, no test command, …) are startRefusal's, checked before this is called.
   // A loop the user added is refused on its first structure error; built-in loops keep their own checks (and are covered by a test).
   if (i.testCommand !== undefined && i.target.defaultKey === null && !isFactoryLoop(i.target)) {
     const bad = structureRefusal(i.target, { testCommand: i.testCommand, isFactory: false });
     if (bad) return refuse(d, bad, false);
-  }
-  if (!isFactoryLoop(i.target) && hasProcess(i.target, "test.write") && !hasEnabledProcess(i.target, "shell.test")) {
-    return refuse(d, `“${i.target.name}” has no test command, so the tests it writes would never run. Add a test script (package.json, Makefile test target, Python config) or a test step, then run it.`, false);
   }
   // A missing input folder would leave the stages with nothing to work on; no side effects, so it refuses before approval.
   if (i.target.inputPath) {

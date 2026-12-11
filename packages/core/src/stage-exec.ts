@@ -200,8 +200,13 @@ export function stopForLostLink(ctx: StageExecContext): StageRunResult {
   return { ok: false, output: "Stage stopped: the connection to the server was lost." };
 }
 
+/** The host's stage timeout when a stage has none (desktop/workspace-core/src/loops/exec.rs DEFAULT_TIMEOUT_SECS). */
+const HOST_STAGE_TIMEOUT_SECS = 600;
+
 async function runShell(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, fix = false): Promise<StageRunResult> {
   const approvalToken = await ctx.approvalToken(s);
+  // A Stop during the approval must not start the process: the host only knows a Stop that was already recorded.
+  if (ctx.isCancelled()) { ctx.markCancelled(); return { ok: false, timedOut: false, cancelled: true, output: "Stage cancelled." }; }
   let r: ShellRun;
   try {
     // A fix runs the linter's auto-fixer under the SAME approval: the host checks the approved command, then derives the fix.
@@ -211,11 +216,13 @@ async function runShell(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
     return stopForLostLink(ctx);
   }
   if (r.cancelled) ctx.markCancelled();
-  return { ok: !r.timedOut && !r.cancelled && r.exitCode === 0, exitCode: r.exitCode, timedOut: r.timedOut, cancelled: r.cancelled, output: r.cancelled ? "Stage cancelled." : [r.stdout, r.stderr, ...(r.timedOut ? [`Timed out after ${s.timeoutSeconds ?? "?"} s.`] : [])].filter(Boolean).join("\n") };
+  const timeoutSecs = s.timeoutSeconds ?? HOST_STAGE_TIMEOUT_SECS;
+  return { ok: !r.timedOut && !r.cancelled && r.exitCode === 0, exitCode: r.exitCode, timedOut: r.timedOut, ...(r.timedOut ? { timeoutSecs } : {}), cancelled: r.cancelled, output: r.cancelled ? "Stage cancelled." : [r.stdout, r.stderr, ...(r.timedOut ? [`Timed out after ${timeoutSecs} s.`] : [])].filter(Boolean).join("\n") };
 }
 
 async function runRegressionStage(ctx: StageExecContext, s: LoopStage, prefix: string): Promise<StageRunResult> {
   const approvalToken = await ctx.approvalToken(s);
+  if (ctx.isCancelled()) { ctx.markCancelled(); return { ok: false, output: "", cancelled: true }; }
   // A worktree run reads the PROJECT's fault reports, never its worktree's (the worktree's prefix holds none): the
   // fault reports are not part of the code tree. Only the verify command runs in the run's worktree (`runId`).
   // The same fault folders the host lists for approval: the project's, plus the main work tree's (never the worktree's).
@@ -224,6 +231,7 @@ async function runRegressionStage(ctx: StageExecContext, s: LoopStage, prefix: s
   // The checks live in the project's self-improvement folder (beside lessons.json), never in a code/<repo> tree.
   const r = await runRegression(ctx.fs, faultsRootsFor(workPrefix), {
     async verify(f) {
+      if (ctx.isCancelled()) { ctx.markCancelled(); return { ok: false, output: "", cancelled: true }; }
       let v: ShellRun;
       try {
         v = await ctx.host<ShellRun>("loop_run_fault_verify", { rel: f.rel, approvalToken, timeoutSecs: s.timeoutSeconds, ...stageHostArgs(ctx.runId) });

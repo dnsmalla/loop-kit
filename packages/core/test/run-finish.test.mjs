@@ -225,3 +225,11 @@ test("a check-only loop (Regression, Plan) keeps its branch and never ships, eve
     assert.equal(r.manualShip, null, key);
   }
 });
+
+test("a run held for review reports awaitingReview to its listener; a shipped run does not", async () => {
+  const held = await finishLoopRun(harness().deps, finishInput({ loop: humanLoop }));
+  assert.equal(held.awaitingReview, true);
+  assert.equal(held.statusSummary, buildRunEntryAndRecord(input({ loop: humanLoop, end: "hold", heldReason: "human" })).entry.statusSummary, "listeners get the record text");
+  const shipped = await finishLoopRun(harness().deps, finishInput());
+  assert.equal(shipped.awaitingReview, false);
+});

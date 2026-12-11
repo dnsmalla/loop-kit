@@ -1,0 +1,68 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { runNativeLoop } from "../src/runner.ts";
+import { decodeConfig } from "../src/model.ts";
+
+// Ends of a run that the runner decides after a stage: the cost ceiling, a timeout, a stop that lands just before a stage.
+function cfg(stages, over = {}) { return decodeConfig({ stages, maxIterations: 3, maxRepairsPerStage: 2, consecutiveFailureStop: 3, stageDelaySeconds: 0, ...over }); }
+const stage = (id, name, over = {}) => ({ id, name, kind: "shellCommand", order: 0, enabled: true, severity: "blocking", allowsRepair: true, ...over });
+
+test("the cost ceiling does not fail a run whose last stage passed as the spend crossed it", async () => {
+  const out = await runNativeLoop(cfg([stage("a", "A")], { maxCostUsd: 1 }), {
+    async runStage() { return { ok: true, output: "", usage: { costUsd: 2 } }; }, async repair() { throw new Error("no repair"); }, log() {},
+  });
+  assert.equal(out.passed, true, out.statusSummary);
+});
+
+test("the cost ceiling still applies when a later stage has to run", async () => {
+  const out = await runNativeLoop(cfg([stage("a", "A"), stage("b", "B")], { maxCostUsd: 1 }), {
+    async runStage(s) { return { ok: true, output: "", usage: { costUsd: 2 } }; }, async repair() { throw new Error("no repair"); }, log() {},
+  });
+  assert.equal(out.passed, false);
+  assert.match(out.statusSummary, /cost ceiling reached/);
+  assert.equal(out.stages.length, 1, "the next stage was not started");
+});
+
+test("a failed stage over the ceiling still ends as the cost ceiling, without a repair", async () => {
+  let repairs = 0;
+  const out = await runNativeLoop(cfg([stage("a", "A")], { maxCostUsd: 1 }), {
+    async runStage() { return { ok: false, output: "boom", usage: { costUsd: 2 } }; }, async repair() { repairs += 1; return { ok: true, output: "" }; }, log() {},
+  });
+  assert.match(out.statusSummary, /cost ceiling reached/);
+  assert.equal(repairs, 0);
+});
+
+test("a failure on the last allowed iteration is not repaired: the run ends as max iterations", async () => {
+  let repairs = 0;
+  const out = await runNativeLoop(cfg([stage("a", "A")], { maxIterations: 1 }), {
+    async runStage() { return { ok: false, output: "boom" }; }, async repair() { repairs += 1; return { ok: true, output: "" }; }, log() {},
+  });
+  assert.equal(out.passed, false);
+  assert.equal(repairs, 0);
+  assert.match(out.statusSummary, /max iterations \(1\) reached/);
+});
+
+test("a timed-out stage ends the run with its limit named, and is not sent to a repair", async () => {
+  let repairs = 0;
+  const out = await runNativeLoop(cfg([stage("a", "A")]), {
+    async runStage() { return { ok: false, output: "Timed out after 600 s.", timedOut: true, timeoutSecs: 600 }; },
+    async repair() { repairs += 1; return { ok: true, output: "" }; }, log() {},
+  });
+  assert.equal(out.passed, false);
+  assert.equal(out.statusSummary, "A timed out after 600 s");
+  assert.equal(repairs, 0);
+  assert.equal(out.failedStage?.id, "a");
+});
+
+test("a Stop that lands after a stage's start but before its call never runs that stage", async () => {
+  let cancelled = false;
+  let runs = 0;
+  const out = await runNativeLoop(cfg([stage("a", "A")]), {
+    isCancelled: () => cancelled,
+    onProgress(e) { if (e.type === "stage-start") cancelled = true; },
+    async runStage() { runs += 1; return { ok: true, output: "" }; }, async repair() { throw new Error("no repair"); }, log() {},
+  });
+  assert.equal(runs, 0, "the stage was never started");
+  assert.equal(out.cancelled, true);
+  assert.equal(out.statusSummary, "run cancelled");
+});

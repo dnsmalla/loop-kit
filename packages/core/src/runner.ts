@@ -12,7 +12,7 @@ import { plural } from "./kit/format.ts";
  * `undoneWrites` is set only on a repair whose edit to protected file(s) was reverted: the attempt counts as failed and
  * the run goes on, so the next attempt is told what was undone. Any other failed result ends or retries as before.
  */
-export interface StageRunResult { ok: boolean; output: string; durationMs?: number; usage?: { costUsd?: number }; undoneWrites?: string[]; /** Shell stages: the process exit code, and whether it timed out or was cancelled (the lint-red test reads them). */ exitCode?: number | null; timedOut?: boolean; cancelled?: boolean }
+export interface StageRunResult { ok: boolean; output: string; durationMs?: number; usage?: { costUsd?: number }; undoneWrites?: string[]; /** Shell stages: the process exit code, and whether it timed out or was cancelled (the lint-red test reads them). */ exitCode?: number | null; timedOut?: boolean; /** The limit a timed-out stage ran under, in seconds. */ timeoutSecs?: number; cancelled?: boolean }
 
 /** What the working tree looked like before a reviewed step ran; the review diffs against it. */
 export interface StepSnapshot { tree: string }
@@ -444,6 +444,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         }
       }
       const t0 = Date.now();
+      if (deps.isCancelled?.()) return cancelledOutcome();
       const loopbackContext: LoopbackContext | undefined = codeGroup && (groupFindings.get(codeGroup.closerId)?.length ?? 0) > 0 ? { round: iteration, maxRounds, findings: findingsText(groupFindings.get(codeGroup.closerId) ?? []) } : undefined;
       const result = await deps.runStage(stage, outcomes, loopbackContext);
       stageRan = true;
@@ -453,6 +454,11 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       iterationOutcomes.push(outcome);
       deps.onProgress?.({ type: "stage-result", stage, ok: result.ok, iteration, durationMs: outcome.durationMs ?? 0, costUsd: result.usage?.costUsd });
       deps.log(`${result.ok ? "✓" : "✗"} ${stage.name}: ${result.ok ? "passed" : "failed"}`);
+      // A timeout is not a failure a repair can fix: the run ends here, with the limit named.
+      if (result.timedOut) {
+        iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: stage, statusSummary: `${stage.name} timed out after ${result.timeoutSecs ?? "?"} s` };
+      }
       // A caller may end the run as passed right after a stage (the step driver: the agent skipped its step and wrote
       // nothing, so there is nothing for the remaining stages to check). The run stays ONE loop, so a step that does
       // go on keeps its Verify loopback and its review order.
@@ -464,7 +470,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (result.ok && runsOncePerRun(stage)) passedOnce.add(stage.id);
       if (result.ok && codeGroup && groupHead && deps.reviewStep && !reviews.closed.has(groupHead.id)) reviewDue.add(codeGroup.closerId);
       if (result.ok && codeGroup && deps.codeChanged) groupCodeChanged.set(codeGroup.closerId, await Promise.resolve().then(() => deps.codeChanged?.() ?? null).catch(() => null));
-      if (config.maxCostUsd !== null && spentUsd >= config.maxCostUsd) {
+      // A passed last stage ends the run as passed, so the ceiling applies only when more has to run or this one failed.
+      if (config.maxCostUsd !== null && spentUsd >= config.maxCostUsd && (!result.ok || stages.indexOf(stage) < stages.length - 1)) {
         return { passed: false, iterationsUsed, stages: outcomes, iterations, failedStage: stage, statusSummary: `cost ceiling reached ($${spentUsd.toFixed(2)} of $${config.maxCostUsd})`, costUsd: spentUsd };
       }
       // Only a passed step is reviewed: a failed one goes through the stage's own repair path instead.
@@ -575,6 +582,11 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     if (used >= Math.max(1, config.maxRepairsPerStage)) {
       iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
       return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: failed.stage, statusSummary: `${failed.stage.name} failed; repair budget exhausted${undoneNote(failed.stage.id)}` };
+    }
+    // A repair on the last allowed iteration would never be verified, so it is not paid for: the run ends as max iterations.
+    if (iteration >= clampIterations(config.maxIterations)) {
+      iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+      break;
     }
     // Pause holds before a repair attempt too, as it does between stages; Stop while paused ends the run here.
     const heldBeforeRepair = await heldOutcome();

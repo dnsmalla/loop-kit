@@ -16,7 +16,7 @@ import { loopbackLogLine } from "./loopback.ts";
 import { detectProjectTestCommand, type DetectFs } from "./environment.ts";
 import { DEFAULT_DRIVERS, runLoopWithDriver, withBaselineFor, type DriverFns } from "./loop-drivers.ts";
 import { isNativeRunnable, type LoopDefinition } from "./model.ts";
-import { hasProcess } from "./processes.ts";
+import { hasEnabledProcess, hasProcess } from "./processes.ts";
 import { faultPathsFromOutput, reopenFault } from "./regression.ts";
 import { isOneItemRun } from "./run-command.ts";
 import { copyStateBackIfMissed } from "./run-end.ts";
@@ -64,6 +64,10 @@ export interface LoopManualShip {
 export interface LoopRunFinished {
   outcome: LoopRunOutcome;
   manualShip: LoopManualShip | null;
+  /** Held for a person's review: reported as awaiting_review, not success. */
+  awaitingReview: boolean;
+  /** The run record's statusSummary. */
+  statusSummary: string;
 }
 
 /** The host-only pieces a loop run needs on top of the run manager's own deps. */
@@ -148,25 +152,36 @@ function trailDeps(host: LoopRunHost, log: (line: string) => void): TrailDeps {
 }
 
 /** The loop to run: read from loop.json now, with the board's input-folder override applied. A refusal is a message. */
-async function resolveLoop(c: LoopRunContext): Promise<LoopDefinition | { refusal: string }> {
+export async function resolveLoop(c: LoopRunContext): Promise<LoopDefinition | { refusal: string }> {
   const loaded = await loadLoops(c.fs);
   if (loaded.kind !== "ok") return { refusal: `The loops could not be loaded: ${loaded.kind === "corrupt" ? loaded.message : "no loop file yet."}` };
   const target = loaded.store.loops.find((l) => l.id === c.request.loopId);
   if (!target) return { refusal: "That loop no longer exists." };
   if (isFactoryLoop(target)) return { refusal: "Use the Factory board's + Add to start a Factory run." };
-  if (c.request.inputPath === undefined || !loopUsesInputPath(target)) return target;
+  if (c.request.inputPath === undefined) return target;
+  // An empty override on a loop without an input path means nothing; on a loop that uses one it is the whole repository, as before.
+  if (!loopUsesInputPath(target)) return c.request.inputPath.trim() === "" ? target : { refusal: "This loop does not use an input path." };
   const n = normalizeInputPath(c.request.inputPath);
   return "error" in n ? { refusal: n.error } : { ...target, inputPath: n.path };
 }
 
-/** The checks the Loop page makes before it asks for approval. null = the run may start. */
-function startRefusal(target: LoopDefinition, c: LoopRunContext, oneItem: boolean, command: string | undefined): string | null {
-  const scheduled = c.request.scheduled === true;
-  if (oneItem && !command) return scheduled ? `“${target.name}” is set to one item you name; the schedule skipped it.` : `“${target.name}” is set to one item you name: type the task and press ▶ Run.`;
-  const unsupported = target.config.stages.find((s) => s.enabled && !isNativeRunnable(s));
+/**
+ * The Loop-side refusal a run would get before it asks for approval, or null when it may start. Pure: the Controller
+ * calls it to refuse before it asks, and the run start calls it too. `scheduled` only gates the manual-only check.
+ */
+export function startRefusal(loop: LoopDefinition, o: { scheduled: boolean; task?: string | null }): string | null {
+  if (!loop.config.stages.some((s) => s.enabled)) return `“${loop.name}” has no enabled steps. Add or turn on a step on the Loop page, then run it.`;
+  const task = o.task?.trim() || undefined;
+  if (isOneItemRun(loop.config.workMode, task, false) && !task) {
+    return o.scheduled ? `“${loop.name}” is set to one item you name, and no task was given; it does not start unattended.` : `“${loop.name}” is set to one item you name: type the task and press ▶ Run.`;
+  }
+  const unsupported = loop.config.stages.find((s) => s.enabled && !isNativeRunnable(s));
   if (unsupported) return `“${unsupported.name}” is a ${unsupported.kind} stage; it cannot run yet.`;
-  if (scheduled && isManualOnly(target)) return `“${target.name}” applies code and is manual-only; the schedule skipped it.`;
-  return batchRollbackReason(target);
+  if (o.scheduled && isManualOnly(loop)) return `“${loop.name}” applies code and is manual-only; it does not start unattended.`;
+  if (!isFactoryLoop(loop) && hasProcess(loop, "test.write") && !hasEnabledProcess(loop, "shell.test")) {
+    return `“${loop.name}” has no test command, so the tests it writes would never run. Add a test script (package.json, Makefile test target, Python config) or a test step, then run it.`;
+  }
+  return batchRollbackReason(loop);
 }
 
 /**
@@ -199,7 +214,7 @@ export async function runLoopRequest(d: LoopRunDeps, c: LoopRunContext): Promise
   const target = resolved;
   const command = c.request.command?.trim() || undefined;
   const oneItem = isOneItemRun(target.config.workMode, command, false);
-  const refusal = startRefusal(target, c, oneItem, command);
+  const refusal = startRefusal(target, { scheduled: c.request.scheduled === true, task: command });
   if (refusal) { c.refuse(refusal); return; }
   const { projectRoot, fs } = c;
   const workRoot = await d.host<string>("loop_work_root").catch(() => null);
@@ -344,7 +359,7 @@ async function runPrepared(d: LoopRunDeps, host: LoopRunHost, c: LoopRunContext,
     // Held for review, or the shipper was blocked: the run's record carries it, and the Ship panel on the Loop page is the manual path.
     const ship = finished.manualShip;
     if (ship) c.log("Waiting for review: open this run on the Loop page to review its diff and ship it.");
-    c.onFinished({ outcome, manualShip: ship && activeRun ? manualShipOf(ship, activeRun, target.name) : null });
+    c.onFinished({ outcome, manualShip: ship && activeRun ? manualShipOf(ship, activeRun, target.name) : null, awaitingReview: finished.awaitingReview, statusSummary: finished.statusSummary });
   } finally {
     clearInflight(store, runId);
     if (activeRun) await copyStateBackIfMissed({ syncStateBack: async () => { await d.host("loop_worktree_state_sync", { runId: activeRun.runId, direction: "out" }); } }, stateSavedBack);
