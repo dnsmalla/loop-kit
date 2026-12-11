@@ -258,6 +258,12 @@ export function ensureDefaultLoops(store: LoopProjectStore, testCommand: string 
   // An unedited built-in stage that is behind the registry takes the registry prompt; an edited one is left alone.
   const upgraded: string[] = [];
   const current = loops.map((loop) => {
+    // The Plan loop maintains the master plan; it is not the Controller's "make a plan" action. Keep the old default's
+    // name from misleading the planner, but leave a name the user chose alone.
+    if (loop.defaultKey === "plan" && loop.name === "Plan") {
+      upgraded.push(loop.name);
+      loop = { ...loop, name: "Plan MGMT" };
+    }
     const repaired = repairDefaultLoop(loop, testCommand);
     if (repaired) { upgraded.push(loop.name); loop = repaired; }
     const withSetup = withSetupStage(loop, testCommand, setup);
