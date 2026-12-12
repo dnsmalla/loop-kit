@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: the Loop schedule (`loop-schedule.ts`, `schedule-tick.ts`) is removed; hosts schedule work through Auto Tasks.
+
 - Core: `startRefusal` refuses a task on a loop with no enabled AI step (`takesTask`), so a run is no longer "passed" after ignoring it.
 - Core: a run with the issue trail off no longer logs "issue trail: no issue"; the "(see the line above)" hint is gone.
 - Generator: `validateLoopSpec(spec, { allowedVerify })` now treats the spec as untrusted input. It never throws,

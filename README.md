@@ -41,7 +41,7 @@ npm test --workspace @dnsmalla/loop-kit-core
 
 - No imports from a host application.
 - No React, Tauri or browser transport in the core. It is DOM-free but not stateless: a few modules read
-  `globalThis.localStorage` when present (guarded, so Node is safe), and the run manager, schedules and the Auto
+  `globalThis.localStorage` when present (guarded, so Node is safe), and the run manager and the Auto
   Task lock are per-process singletons, so a host must load one copy of each package (src or dist, not both).
 - The core exposes structured Loop specifications, run requests, events and records.
 - Generated task/template data is synced from the host schema by the host generator, but the core never imports

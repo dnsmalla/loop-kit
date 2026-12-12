@@ -52,7 +52,7 @@ export function runSignalPayload(entryIn: LoopRunIndexEntry, recordIn: Record<st
 }
 
 const STAGE_FIELDS = ["name", "kind", "command", "skillId", "targetPath", "outputPath", "prompt", "enabled", "severity", "timeoutSeconds", "check", "allowsRepair", "runOnce", "reviewAfter", "promptAddendum", "order"] as const;
-const LOOP_FIELDS = ["name", "goal", "acceptanceCriteria", "scopeGlobs", "inputPath", "runsOnSchedule"] as const;
+const LOOP_FIELDS = ["name", "goal", "acceptanceCriteria", "scopeGlobs", "inputPath"] as const;
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const clip = (v: unknown): unknown => (typeof v === "string" ? cap(v, TEXT_MAX) : v ?? null);
 
