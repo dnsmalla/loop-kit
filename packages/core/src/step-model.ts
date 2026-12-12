@@ -1,4 +1,4 @@
-import { isPlanSkill } from "./factory.ts";
+import { skillRole } from "./factory.ts";
 import type { ProgressEvent } from "./runner.ts";
 
 // Display-only: which model an agent step will run on, resolved from Settings → Model routing (role "loop").
@@ -7,7 +7,7 @@ export interface RoutingTiers {
   featureStatus?: Record<string, { usable?: boolean; tier?: string } | undefined>;
 }
 
-export type RoutedRole = "loop" | "plan";
+export type RoutedRole = "loop" | "plan" | "review";
 
 /** The routed model id for a role, or null when routing is unusable or unset (the engine default is unknown up front, so never guess). */
 export function routedRoleModel(r: RoutingTiers | null | undefined, role: RoutedRole): string | null {
@@ -34,8 +34,8 @@ export function stepModel(routed: string | null, phase: "step" | "repair", repai
 export async function fetchRoutedModels(core: { request<T>(path: string, opts?: { timeoutMs?: number }): Promise<T> }): Promise<Record<RoutedRole, string | null>> {
   try {
     const r = await core.request<RoutingTiers>("/kb/routing-tiers", { timeoutMs: 5000 });
-    return { loop: routedRoleModel(r, "loop"), plan: routedRoleModel(r, "plan") };
-  } catch { return { loop: null, plan: null }; }
+    return { loop: routedRoleModel(r, "loop"), plan: routedRoleModel(r, "plan"), review: routedRoleModel(r, "review") };
+  } catch { return { loop: null, plan: null, review: null }; }
 }
 
 export interface ModelTracker {
@@ -48,7 +48,7 @@ export interface ModelTracker {
 
 /** Tracks which model the running agent step uses; routing is fetched once and never awaited by the run. */
 export function createModelTracker(core: { request<T>(path: string, opts?: { timeoutMs?: number }): Promise<T> }, repairModel?: string | null): ModelTracker {
-  let routed: Record<RoutedRole, string | null> = { loop: null, plan: null };
+  let routed: Record<RoutedRole, string | null> = { loop: null, plan: null, review: null };
   // The agent phase running now, so a routing read that lands mid-step (always the first step) still labels it.
   let phase: "step" | "repair" | null = null;
   let role: RoutedRole = "loop";
@@ -63,9 +63,10 @@ export function createModelTracker(core: { request<T>(path: string, opts?: { tim
     label: () => current,
     onChange(fn) { listener = fn; },
     onEvent(e) {
-      if (e.type === "stage-start") show(e.stage.kind === "skill" ? "step" : null, e.stage.kind === "skill" && isPlanSkill(e.stage.skillId) ? "plan" : "loop");
+      if (e.type === "stage-start") show(e.stage.kind === "skill" ? "step" : null, (e.stage.kind === "skill" ? skillRole(e.stage.skillId) : null) ?? "loop");
       else if (e.type === "stage-result" || e.type === "step-review-result") show(null);
-      else if (e.type === "step-review") show("step");
+      // The reviewer runs on the Review role; its fix is a repair (the repair model, else the Loop role).
+      else if (e.type === "step-review") show(e.phase === "reviewing" ? "step" : "repair", e.phase === "reviewing" ? "review" : "loop");
       else if (e.type === "repair") show("repair");
       return current;
     },

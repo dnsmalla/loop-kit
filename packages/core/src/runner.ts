@@ -5,14 +5,14 @@
 import { clampIterations, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { PROCESS_BY_ID, procOf } from "./processes.ts";
 import { effectiveReviewAfter } from "./review.ts";
-import { LOOPBACK_IDENTICAL_STOP, LOOPBACK_MAX_ROUNDS, LOOPBACK_STOPPED_CODE, failureSignature, findingsText, headAndTail, groupOfCode, groupOfVerify, loopbackGroups, stoppedSummary, unchangedSummary, baselineSummary, type FindingsEntry, type LoopbackContext, type LoopbackGroup, type LoopbackSummary } from "./loopback.ts";
+import { LOOPBACK_IDENTICAL_STOP, LOOPBACK_MAX_ROUNDS, LOOPBACK_STOPPED_CODE, failureSignature, findingsText, headAndTail, groupOfCode, groupOfVerify, loopbackGroups, stoppedSummary, unchangedSummary, baselineSummary, noFixSummary, type FindingsEntry, type LoopbackContext, type LoopbackGroup, type LoopbackSummary } from "./loopback.ts";
 import { plural } from "./kit/format.ts";
 
 /**
  * `undoneWrites` is set only on a repair whose edit to protected file(s) was reverted: the attempt counts as failed and
  * the run goes on, so the next attempt is told what was undone. Any other failed result ends or retries as before.
  */
-export interface StageRunResult { ok: boolean; output: string; durationMs?: number; usage?: { costUsd?: number }; undoneWrites?: string[]; /** Shell stages: the process exit code, and whether it timed out or was cancelled (the lint-red test reads them). */ exitCode?: number | null; timedOut?: boolean; /** The limit a timed-out stage ran under, in seconds. */ timeoutSecs?: number; cancelled?: boolean }
+export interface StageRunResult { ok: boolean; output: string; durationMs?: number; usage?: { costUsd?: number }; undoneWrites?: string[]; /** Shell stages: the process exit code, and whether it timed out or was cancelled (the lint-red test reads them). */ exitCode?: number | null; timedOut?: boolean; /** The limit a timed-out stage ran under, in seconds. */ timeoutSecs?: number; cancelled?: boolean; /** Agent stages: the files the agent wrote, `.factory/` left out; absent when unknown. */ changedPaths?: string[] }
 
 /** What the working tree looked like before a reviewed step ran; the review diffs against it. */
 export interface StepSnapshot { tree: string }
@@ -20,6 +20,14 @@ export interface StepSnapshot { tree: string }
 export interface StepReviewResult { verdict: "approve" | "changes" | "skipped"; findings: string; reason?: string; usage?: { costUsd?: number }; noChange?: boolean }
 /** One review episode for a step: it ends approved, unresolved (budget spent, or findings stopped changing), or skipped. */
 export interface StepReviewOutcome { stageId: string; stageName: string; verdict: "approve" | "unresolved" | "skipped"; attempts: number; findings: string; reason?: string }
+
+/** The run-log line for one step review: its verdict, and on `changes` the finding headlines (at most five). */
+export function stepReviewLogLine(stageName: string, r: Pick<StepReviewResult, "verdict" | "findings" | "reason">): string {
+  if (r.verdict === "skipped") return `step review ${stageName}: skipped (${r.reason ?? "no reason given"})`;
+  const heads = r.verdict === "changes" ? r.findings.split("\n").filter((l) => /^\s*-\s*\[(high|medium|low|decision)\]/i.test(l)) : [];
+  const shown = heads.slice(0, 5).map((l) => `  ${l.trim().slice(0, 160)}`);
+  return [`step review ${stageName}: ${r.verdict}`, ...shown, ...(heads.length > 5 ? [`  … and ${heads.length - 5} more`] : [])].join("\n");
+}
 
 /** A stage that runs once per run, not once per iteration: a passed one is skipped, so a repair never re-plans or re-applies.
  *  The refactor Test Baseline is one too: a loopback round would otherwise re-run it on the batch's broken tree. */
@@ -42,7 +50,7 @@ export interface RunnerDeps {
   endAfter?(stage: LoopStage): Promise<boolean>;
   /** Execute one stage once. `prior` is every outcome so far (including earlier iterations). Throws for an unsupported kind. */
   runStage(stage: LoopStage, prior: readonly StageOutcome[], loopback?: LoopbackContext): Promise<StageRunResult>;
-  /** Persist one round's findings (the plan notes file) so a re-run code stage and the final record keep every round. */
+  /** Persist one round's findings (.factory/FINDINGS.md) so the person can read every round. */
   recordFindings?(stage: LoopStage, entry: FindingsEntry): Promise<void>;
   /**
    * Ask the repair agent to fix a failed stage. `attempt` is 1-based for this stage/run. `opts.review` marks a repair
@@ -77,6 +85,12 @@ export interface RunnerDeps {
    * changed nothing stops the run at once instead of looping back. Null = cannot tell.
    */
   codeChanged?(): Promise<boolean | null>;
+  /**
+   * When a later step (no code step of its own group, e.g. Test gaps or Doc review) writes files after a passed Verify,
+   * run that Verify set again before going on, so "passed" means the final tree was checked. A failure goes back to the
+   * group's code step like any failed Verify.
+   */
+  reverifyAfterWrites?: boolean;
   /**
    * Runs a code group's Verify stages on the untouched tree, once per run, before the group's first code stage. Returns the
    * first failure (the run then stops: the tests were red before any change), or null when they pass or cannot be run.
@@ -249,6 +263,15 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
   // One baseline per group across all rounds, so the review judges the whole step, not just the last round's fix.
   const groupBaseline = new Map<string, StepSnapshot | null>();
   const groupAttempts = new Map<string, number>();
+  /** The last loopback group before `stage` whose Verify closer passed in this iteration, or null. */
+  const checkedGroupBefore = (stage: LoopStage, done: readonly StageOutcome[]): LoopbackGroup | null => {
+    const at = stages.indexOf(stage);
+    const before = groups.filter((g) => stages.findIndex((s) => s.id === g.closerId) < at);
+    const last = before[before.length - 1];
+    return last && done.some((o) => o.stage.id === last.closerId && o.ok) ? last : null;
+  };
+  /** Per Verify closer: the review that sent its code step back and in which round, for a fix round that then writes nothing. */
+  const lastRound = new Map<string, { round: number; verify: LoopStage; text: string; fromGate?: boolean }>();
   const reviewDue = new Set<string>();
   const baselineChecked = new Set<string>();
   /** Per Verify closer: whether the code step before it changed the project, as of right after that step (before Verify). */
@@ -328,6 +351,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     deps.onProgress?.({ type: "step-review", stage: lane, phase: "reviewing", attempt });
     const review = await reviewer(stage, baseline, attempt);
     spentUsd += review.usage?.costUsd ?? 0;
+    deps.log(stepReviewLogLine(stage.name, review));
     const ceilingAfterReview = ceilingOutcome(lane);
     if (ceilingAfterReview) return { end: ceilingAfterReview };
     const haltAfterReview = haltedOutcome();
@@ -445,7 +469,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       }
       const t0 = Date.now();
       if (deps.isCancelled?.()) return cancelledOutcome();
-      const loopbackContext: LoopbackContext | undefined = codeGroup && (groupFindings.get(codeGroup.closerId)?.length ?? 0) > 0 ? { round: iteration, maxRounds, findings: findingsText(groupFindings.get(codeGroup.closerId) ?? []) } : undefined;
+      // Only the latest round: the check that failed it judged the whole change again, so earlier rounds are fixed or repeated.
+      const loopbackContext: LoopbackContext | undefined = codeGroup && (groupFindings.get(codeGroup.closerId)?.length ?? 0) > 0 ? { round: iteration, maxRounds, findings: findingsText((groupFindings.get(codeGroup.closerId) ?? []).slice(-1)) } : undefined;
       const result = await deps.runStage(stage, outcomes, loopbackContext);
       stageRan = true;
       const outcome = { stage, ok: result.ok, output: result.output, durationMs: result.durationMs ?? Date.now() - t0, usage: result.usage };
@@ -472,6 +497,17 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (result.ok && runsOncePerRun(stage)) passedOnce.add(stage.id);
       if (result.ok && codeGroup && groupHead && deps.reviewStep && !reviews.closed.has(groupHead.id)) reviewDue.add(codeGroup.closerId);
       if (result.ok && codeGroup && deps.codeChanged) groupCodeChanged.set(codeGroup.closerId, await Promise.resolve().then(() => deps.codeChanged?.() ?? null).catch(() => null));
+      // A review round whose only code step wrote nothing cannot change the review that sent it back: re-running every
+      // check would only spend a round. Stop and leave the open findings to the person. Only the round this group was sent
+      // back in counts (its findings outlive that round), and only a review: a flaky test may still pass on a re-run.
+      const sentBack = codeGroup ? lastRound.get(codeGroup.closerId) : undefined;
+      if (result.ok && sentBack?.round === iteration - 1 && codeGroup?.codeStages.length === 1 && result.changedPaths?.length === 0) {
+        iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+        if (!sentBack.fromGate) await endStepReview(stage, "unresolved", groupAttempts.get(codeGroup.closerId) ?? 0, sentBack.text, "the fix round changed no files");
+        const summary = noFixSummary(stage.name, iteration);
+        deps.log(summary);
+        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: sentBack.verify, statusSummary: summary, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: "review", findings: findingsText(findings), stopped: true } };
+      }
       // A passed last stage ends the run as passed, so the ceiling applies only when more has to run or this one failed.
       // A review still due after this stage (its group's Verify closer, or an in-place review) also has to run.
       const groupCloserId = codeGroup?.closerId ?? verifyGroup?.closerId;
@@ -487,6 +523,29 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         if (deps.isCancelled?.()) return cancelledOutcome();
         const endedByReview = await reviewPassedStep(stage, baseline);
         if (endedByReview) return endedByReview;
+      }
+      // A step after a passed Verify wrote files (tests, docs): those were never checked, so check them now.
+      const checked = deps.reverifyAfterWrites && result.ok && !codeGroup && (result.changedPaths?.length ?? 0) > 0 ? checkedGroupBefore(stage, iterationOutcomes) : null;
+      if (checked) {
+        deps.log(`↻ ${stage.name} changed ${result.changedPaths!.length} file(s) after the checks passed; running them again`);
+        let failedAgain: StageOutcome | null = null;
+        for (const id of checked.verifyIds) {
+          const v = stages.find((s) => s.id === id);
+          if (!v) continue;
+          const t1 = Date.now();
+          const again = await deps.runStage(v, outcomes);
+          const o = { stage: v, ok: again.ok, output: again.output, durationMs: again.durationMs ?? Date.now() - t1, usage: again.usage };
+          spentUsd += again.usage?.costUsd ?? 0;
+          outcomes.push(o);
+          iterationOutcomes.push(o);
+          deps.onProgress?.({ type: "stage-result", stage: v, ok: again.ok, iteration, durationMs: o.durationMs ?? 0, costUsd: again.usage?.costUsd });
+          deps.log(`${again.ok ? "✓" : "✗"} ${v.name}: ${again.ok ? "passed" : "failed"}`);
+          if (!again.ok && v.severity === "blocking") { failedAgain = o; break; }
+        }
+        if (failedAgain) {
+          trigger = { group: checked, verify: failedAgain.stage, source: "tests", text: failedAgain.output };
+          break;
+        }
       }
       if (!result.ok && stage.severity === "blocking" && verifyGroup) {
         // Tests failed after a code stage: go back to that stage with the output instead of handing it to a repair agent.
@@ -564,6 +623,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (heldAfterRound) return heldAfterRound;
       findings.push(entry);
       groupFindings.set(trigger.group.closerId, [...(groupFindings.get(trigger.group.closerId) ?? []), entry]);
+      if (trigger.source === "review") lastRound.set(trigger.group.closerId, { round: iteration, verify: trigger.verify, text: trigger.text, ...(trigger.fromGate ? { fromGate: true } : {}) });
       try { await deps.recordFindings?.(code, entry); } catch (e) { deps.log(`could not record the round's findings: ${e instanceof Error ? e.message : String(e)}`); }
       for (const codeStage of trigger.group.codeStages) passedOnce.delete(codeStage.id);
       deps.onProgress?.({ type: "loopback", stage: trigger.verify, round: iteration, maxRounds, reason: trigger.source });

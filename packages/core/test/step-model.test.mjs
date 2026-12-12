@@ -36,9 +36,9 @@ test("routedRoleModel reads each role's own tier", () => {
 });
 
 test("a failing routing fetch yields no model", async () => {
-  assert.deepEqual(await fetchRoutedModels({ request: async () => { throw new Error("down"); } }), { loop: null, plan: null });
-  const r = { tiers: { cheap: { model: "small" }, strong: { model: "big" } }, featureStatus: { loop: { usable: true, tier: "cheap" }, plan: { usable: true, tier: "strong" } } };
-  assert.deepEqual(await fetchRoutedModels({ request: async () => r }), { loop: "small", plan: "big" });
+  assert.deepEqual(await fetchRoutedModels({ request: async () => { throw new Error("down"); } }), { loop: null, plan: null, review: null });
+  const r = { tiers: { cheap: { model: "small" }, strong: { model: "big" }, standard: { model: "mid" } }, featureStatus: { loop: { usable: true, tier: "cheap" }, plan: { usable: true, tier: "strong" }, review: { usable: true, tier: "standard" } } };
+  assert.deepEqual(await fetchRoutedModels({ request: async () => r }), { loop: "small", plan: "big", review: "mid" });
 });
 
 import { createModelTracker } from "../src/step-model.ts";
@@ -79,4 +79,14 @@ test("tracker: a late routing read relabels only the running agent step", async 
   await settle();
   assert.equal(t2.label(), null);
   assert.equal(changes2, 0);
+});
+
+test("a review step and a step review show the Review role's model; a review fix shows the Loop's", async () => {
+  const r = { tiers: { cheap: { model: "claude-haiku-5-5" }, standard: { model: "claude-sonnet-5-5" } }, featureStatus: { loop: { usable: true, tier: "cheap" }, review: { usable: true, tier: "standard" } } };
+  const t = createModelTracker({ request: async () => r });
+  await new Promise((res) => setImmediate(res));
+  assert.equal(t.onEvent({ type: "stage-start", stage: { kind: "skill", skillId: "skills/factory-review" } }), "Sonnet 5.5");
+  assert.equal(t.onEvent({ type: "step-review", stage: {}, phase: "reviewing", attempt: 1 }), "Sonnet 5.5");
+  assert.equal(t.onEvent({ type: "step-review", stage: {}, phase: "fixing", attempt: 1 }), "Haiku 5.5");
+  assert.equal(t.onEvent({ type: "stage-start", stage: { kind: "skill", skillId: "skills/test-driven-development" } }), "Haiku 5.5");
 });

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- Core: Factory steps that write code or tests can run the loop's own checks while they work (`serveChecks`,
+  `checkChannel` on the agent-run body; core API 181). The host still runs only the approved Verify steps.
+- Core: in a Factory run, a step after Verify that writes files (Test gaps, Doc review) makes the Verify steps run
+  again (`reverifyAfterWrites`); a fix round sent back by a review that changes no files stops for the person.
+- Core: Factory Review and step reviews run on the `review` model routing role (`skillRole`; core API 180).
+- Core: Factory stages are told the Verify command (`factoryStageNotes`); a step review is pointed at TASK.md and
+  PLAN.md; round findings go to `.factory/FINDINGS.md` (never PLAN.md) and a fix round gets only the latest one.
+- Core: the run log shows each step review's verdict (`stepReviewLogLine`); step review counts say how many
+  approvals came after changes; step comments say "round N", and TASK.md names an issue as `owner/repo#N`.
+
 - Core: the Loop schedule (`loop-schedule.ts`, `schedule-tick.ts`) is removed; hosts schedule work through Auto Tasks.
 
 - Core: `startRefusal` refuses a task on a loop with no enabled AI step (`takesTask`), so a run is no longer "passed" after ignoring it.

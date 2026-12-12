@@ -1,0 +1,23 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { taskMarkdown } from "../src/factory.ts";
+import { countStepReviews, formatStepReviews, stepCommentBody } from "../src/issue-trail.ts";
+
+test("TASK.md names an issue as owner/repo#N, never the board id twice", () => {
+  const md = taskMarkdown({ source: "issue", id: "github:dnsmalla/agent-kit#3", repo: "dnsmalla/agent-kit", title: "Fix", body: "b" });
+  assert.match(md, /^Source: issue dnsmalla\/agent-kit#3$/m);
+  assert.match(taskMarkdown({ source: "issue", id: "7", repo: "o/r", title: "t", body: "" }), /^Source: issue o\/r#7$/m);
+  assert.match(taskMarkdown({ source: "issue", id: "odd", repo: null, title: "t", body: "" }), /^Source: issue odd$/m);
+});
+
+test("step review counts say how many approvals needed a fix round first", () => {
+  const counts = countStepReviews([{ verdict: "approve", attempts: 1 }, { verdict: "approve", attempts: 0 }, { verdict: "skipped", attempts: 0 }]);
+  assert.equal(formatStepReviews(counts), "2 approved (1 after changes), 1 skipped");
+  assert.equal(formatStepReviews(countStepReviews([{ verdict: "approve", attempts: 0 }])), "1 approved");
+});
+
+test("a step comment names the round, not an attempt", () => {
+  const body = stepCommentBody({ process: "Factory", stageName: "Test gaps", ok: true, runId: "r1", mode: "full", iteration: 2 });
+  assert.match(body, /, round 2$/m);
+  assert.doesNotMatch(body, /attempt/);
+});

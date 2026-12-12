@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runNativeLoop, runStatusCode, stepReviewNote, stepReviewNoteFor } from "../src/runner.ts";
+import { runNativeLoop, runStatusCode, stepReviewLogLine, stepReviewNote, stepReviewNoteFor } from "../src/runner.ts";
 import { decodeConfig } from "../src/model.ts";
 import { decodeStepReviewNote, heldFields } from "../src/worktree-run.ts";
 
@@ -863,7 +863,7 @@ test("loopback: a review stopped by the no-change rule says so, not round limit"
   assert.equal(out.stepReviews[0].reason, "no change since the previous round");
 });
 
-test("loopback: findings accumulate across rounds and are recorded", async () => {
+test("loopback: every round is recorded, the code stage is told only the latest", async () => {
   const contexts = [];
   const recorded = [];
   let vRuns = 0, reviews = 0;
@@ -877,7 +877,8 @@ test("loopback: findings accumulate across rounds and are recorded", async () =>
     async recordFindings(s, entry) { recorded.push([s.id, entry]); },
   }));
   assert.equal(out.passed, true);
-  assert.equal(contexts[2].findings, "Round 1 (tests)\nA1\n\nRound 2 (review)\nB2");
+  assert.equal(contexts[1].findings, "Round 1 (tests)\nA1");
+  assert.equal(contexts[2].findings, "Round 2 (review)\nB2");
   assert.deepEqual(recorded, [["impl", { round: 1, source: "tests", text: "A1" }], ["impl", { round: 2, source: "review", text: "B2" }]]);
 });
 
@@ -1087,6 +1088,120 @@ test("review gate: a failed gate re-runs Implement with the review text, no repa
   assert.equal(contexts[0], undefined);
   assert.match(contexts[1].findings, /add the missing test/);
   assert.match(contexts[1].findings, /review/);
+});
+
+// A fix round whose code step wrote nothing cannot change the gate's verdict: the run stops for the person.
+const noFixRun = (implWrites) => {
+  const calls = [];
+  let implRuns = 0;
+  const promise = runNativeLoop(cfg3([code("impl", "Implement"), verify, gate]), base({
+    async runStage(s) {
+      calls.push(s.id);
+      if (s.id === "impl") { implRuns += 1; const w = implWrites(implRuns); return { ok: true, output: "", ...(w === undefined ? {} : { changedPaths: w }) }; }
+      if (s.id === "gate") return { ok: false, output: "verdict line missing" };
+      return { ok: true, output: "" };
+    },
+    repair: noRepair, reviewStep: async () => ({ verdict: "approve", findings: "" }), gateLoopback: gateHook(() => `Verdict: changes\n- [medium] wire the test in ${"ABCDEFG"[calls.length % 7]}`),
+  }));
+  return { promise, calls };
+};
+
+test("review gate: a fix round whose code step wrote no files stops before re-running the checks", async () => {
+  const { promise, calls } = noFixRun((n) => (n === 1 ? ["a.sh"] : []));
+  const out = await promise;
+  assert.deepEqual(calls, ["impl", "v", "gate", "impl"]);
+  assert.equal(out.passed, false);
+  assert.equal(out.stoppedAtLimit, true);
+  assert.equal(out.loopback.reason, "review");
+  assert.equal(out.failedStage.id, "gate");
+  assert.equal(out.statusSummary, "Stopped: Implement changed no files in round 2, so the open findings need you");
+  assert.match(out.loopback.findings, /wire the test in/);
+});
+
+test("review gate: a fix round that wrote files, or whose writes are unknown, still re-runs the checks", async () => {
+  for (const writes of [(n) => ["a.sh"], () => undefined]) {
+    const { promise, calls } = noFixRun(writes);
+    const out = await promise;
+    assert.deepEqual(calls.filter((c) => c === "gate").length, 3);
+    assert.equal(out.loopback.reason, "review");
+  }
+});
+
+test("the no-write stop needs the round just sent back by a review: tests-sent rounds and stale findings re-run", async () => {
+  // Tests sent the round back: Implement writes nothing, Verify still re-runs (a flaky test may pass).
+  let v = 0;
+  const calls = [];
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify]), base({
+    async runStage(s) { calls.push(s.id); if (s.id === "impl") return { ok: true, output: "", changedPaths: calls.length > 1 ? [] : ["a"] }; v += 1; return { ok: v > 1, output: "flaky" }; },
+    repair: noRepair, reviewStep: async () => ({ verdict: "approve", findings: "" }),
+  }));
+  assert.equal(out.passed, true);
+  assert.deepEqual(calls, ["impl", "v", "impl", "v"]);
+  // Group B (Polish → Lint) is sent back by its step review in round 1 and approved in round 2; the gate then sends group
+  // A back. In round 3 Polish re-runs (not runOnce) with its old findings and writes nothing: no fix round of its own.
+  const polish = reviewed("polish", "Polish"), lint = stage("lint", "Lint");
+  const seen = [];
+  let polishReviews = 0, gateRuns = 0;
+  const out2 = await runNativeLoop(cfg3([code("impl", "Implement"), verify, polish, lint, gate]), base({
+    async runStage(s) {
+      seen.push(s.id);
+      if (s.id === "gate") { gateRuns += 1; return { ok: gateRuns > 1, output: "verdict line missing" }; }
+      return { ok: true, output: "", changedPaths: s.id === "polish" && gateRuns > 0 ? [] : ["x"] };
+    },
+    repair: noRepair,
+    reviewStep: async (s) => (s.id === "polish" && ++polishReviews === 1 ? { verdict: "changes", findings: "- [high] polish it" } : { verdict: "approve", findings: "" }),
+    gateLoopback: gateHook("Verdict: changes\n- [medium] fix it"),
+  }));
+  assert.equal(out2.passed, true, out2.statusSummary);
+  assert.equal(seen.filter((id) => id === "polish").length, 3, "Polish re-ran in round 3 with its stale findings");
+});
+
+// A step after a passed Verify (Test gaps, Doc review) that writes files gets the checks run again.
+const lateWriteRun = ({ gapWrites, verifyOk, reverify = true }) => {
+  const calls = [];
+  let v = 0;
+  const gaps = stage("gaps", "Test gaps", { kind: "skill", severity: "advisory" });
+  const promise = runNativeLoop(cfg3([code("impl", "Implement"), verify, gaps]), base({
+    async runStage(s, _p, loopback) {
+      calls.push(loopback ? `${s.id}:${loopback.findings}` : s.id);
+      if (s.id === "v") { v += 1; return { ok: verifyOk(v), output: `verify run ${"ABC"[v - 1]}` }; }
+      if (s.id === "gaps") return { ok: true, output: "", changedPaths: gapWrites };
+      return { ok: true, output: "", changedPaths: ["a"] };
+    },
+    repair: noRepair, reverifyAfterWrites: reverify,
+  }));
+  return { promise, calls };
+};
+
+test("re-verify: files written after Verify passed are checked again before the run passes", async () => {
+  const { promise, calls } = lateWriteRun({ gapWrites: ["t.sh"], verifyOk: () => true });
+  const out = await promise;
+  assert.equal(out.passed, true);
+  assert.deepEqual(calls, ["impl", "v", "gaps", "v"]);
+});
+
+test("re-verify: a failing second check goes back to the code step with its output", async () => {
+  const { promise, calls } = lateWriteRun({ gapWrites: ["t.sh"], verifyOk: (n) => n !== 2 });
+  const out = await promise;
+  assert.equal(out.passed, true);
+  assert.equal(calls[4], "impl:Round 1 (tests)\nverify run B");
+});
+
+test("re-verify: no files written, or a loop without the option, runs the checks once", async () => {
+  for (const opts of [{ gapWrites: [], verifyOk: () => true }, { gapWrites: ["t.sh"], verifyOk: () => true, reverify: false }]) {
+    const { promise, calls } = lateWriteRun(opts);
+    assert.equal((await promise).passed, true);
+    assert.deepEqual(calls, ["impl", "v", "gaps"]);
+  }
+});
+
+test("stepReviewLogLine: the verdict, and on changes the finding headlines", () => {
+  assert.equal(stepReviewLogLine("Implement", { verdict: "approve", findings: "" }), "step review Implement: approve");
+  assert.equal(stepReviewLogLine("Implement", { verdict: "skipped", findings: "", reason: "the step changed no files" }), "step review Implement: skipped (the step changed no files)");
+  const findings = "# Step review\n\n## Findings\n\n- [high] `a.sh:3` — breaks\n  more prose\n- [low] `b.sh:1` — name\n\nVerdict: changes";
+  assert.equal(stepReviewLogLine("Implement", { verdict: "changes", findings }), "step review Implement: changes\n  - [high] `a.sh:3` — breaks\n  - [low] `b.sh:1` — name");
+  const many = Array.from({ length: 7 }, (_, i) => `- [low] f${i}`).join("\n");
+  assert.match(stepReviewLogLine("X", { verdict: "changes", findings: many }), /- \[low\] f4\n  … and 2 more$/);
 });
 
 test("review gate: a gate that keeps failing stops at the round limit as stopped.limit, never repaired", async () => {

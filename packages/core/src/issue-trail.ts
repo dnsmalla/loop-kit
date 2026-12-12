@@ -88,7 +88,7 @@ export interface StepFacts {
 /** One step's comment. */
 export function stepCommentBody(f: StepFacts): string {
   const head = `**${displayLine(f.process).replace(/[*`]/g, "").slice(0, 60)} · ${code(f.stageName, 80)}** — ${f.skipped ? "skipped" : f.ok ? "passed" : "failed"}`;
-  const lines = [head, "", `Run ${code(f.runId, 80)} (${displayLine(String(f.mode)).slice(0, 20)})${f.iteration > 1 ? `, attempt ${f.iteration}` : ""}`];
+  const lines = [head, "", `Run ${code(f.runId, 80)} (${displayLine(String(f.mode)).slice(0, 20)})${f.iteration > 1 ? `, round ${f.iteration}` : ""}`];
   if (f.changedFiles && f.changedFiles.length > 0) lines.push(changedLine(f.changedFiles));
   const command = safeTestCommand(f.testCommand);
   if (command) lines.push(`Test command: ${code(command)}`);
@@ -102,24 +102,26 @@ export function stepCommentBody(f: StepFacts): string {
 }
 
 /** Verdict counts over one run's step reviews (a run that reviewed no step has none, so the counts are null). */
-export interface StepReviewCounts { approved: number; unresolved: number; skipped: number }
+export interface StepReviewCounts { approved: number; unresolved: number; skipped: number; /** Of `approved`: approved only after a fix round. */ afterChanges?: number }
 
 /** Counts the verdicts of a run's step reviews, or null when no step was reviewed or skipped. */
-export function countStepReviews(outcomes: readonly { verdict: "approve" | "unresolved" | "skipped" }[] | undefined): StepReviewCounts | null {
+export function countStepReviews(outcomes: readonly { verdict: "approve" | "unresolved" | "skipped"; attempts?: number }[] | undefined): StepReviewCounts | null {
   if (!outcomes || outcomes.length === 0) return null;
-  const counts: StepReviewCounts = { approved: 0, unresolved: 0, skipped: 0 };
+  const counts: StepReviewCounts = { approved: 0, unresolved: 0, skipped: 0, afterChanges: 0 };
   for (const o of outcomes) {
-    if (o.verdict === "approve") counts.approved += 1;
+    if (o.verdict === "approve") { counts.approved += 1; if ((o.attempts ?? 0) > 0) counts.afterChanges = (counts.afterChanges ?? 0) + 1; }
     else if (o.verdict === "unresolved") counts.unresolved += 1;
     else if (o.verdict === "skipped") counts.skipped += 1;
   }
   return counts;
 }
 
-/** `2 approved, 1 unresolved`: the non-zero counts in that order, or "" when there are none. */
+/** `2 approved (1 after changes), 1 unresolved`: the non-zero counts in that order, or "" when there are none. */
 export function formatStepReviews(counts: StepReviewCounts | null | undefined): string {
   if (!counts) return "";
-  return [counts.approved > 0 ? `${counts.approved} approved` : "", counts.unresolved > 0 ? `${counts.unresolved} unresolved` : "", counts.skipped > 0 ? `${counts.skipped} skipped` : ""].filter((part) => part !== "").join(", ");
+  // An approval that first asked for changes is not the same as a clean pass; the count says so.
+  const after = counts.afterChanges ? ` (${counts.afterChanges} after changes)` : "";
+  return [counts.approved > 0 ? `${counts.approved} approved${after}` : "", counts.unresolved > 0 ? `${counts.unresolved} unresolved` : "", counts.skipped > 0 ? `${counts.skipped} skipped` : ""].filter((part) => part !== "").join(", ");
 }
 
 export interface SummaryFacts {

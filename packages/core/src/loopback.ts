@@ -106,6 +106,11 @@ export function unchangedSummary(): string {
   return "Stopped: this run changed no code and the tests fail";
 }
 
+/** A fix round whose code step wrote nothing: the open findings need a person, not another round. */
+export function noFixSummary(stageName: string, round: number): string {
+  return `Stopped: ${stageName} changed no files in round ${round}, so the open findings need you`;
+}
+
 /** The Verify already failed on the untouched tree, so no code step could have caused it. */
 export function baselineSummary(): string {
   return "Stopped: the tests already fail before any change";
