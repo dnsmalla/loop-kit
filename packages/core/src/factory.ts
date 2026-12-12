@@ -393,6 +393,9 @@ export function verifyCommandOf(config: Pick<LoopEngineConfig, "stages"> | undef
   return commands.length ? commands.join(" && ") : null;
 }
 
+/** No Factory step may edit CI files (they are protected for every stage), so asking for one can only stop the run. */
+export const CI_DECISION_NOTE = "No step of this run can edit CI files (.github/, .gitlab-ci.yml): they are protected, and an attempt stops the run. Rate any finding that needs a CI change [decision], never [high] or [medium], even when PLAN.md asks for it.";
+
 /**
  * What a Factory agent step is told about the run around it. The agents have file tools only, so without this a plan
  * leaves new tests outside the command Verify runs (they never run before ship), and every writer spends its reply on
@@ -405,7 +408,7 @@ export function factoryStageNotes(role: FactoryRole | null, verify: string | nul
     return [`Verify command: ${command}. Every new test must run from it: when it would not, adding the test to it (for example the Makefile or package.json test target) is in the plan's scope. CI files (.github/, .gitlab-ci.yml) are out of this run's reach, so leave them out of the plan.`];
   }
   if (role === "review") {
-    return [`Verify command: ${command}. A new or changed test that this command does not run is a [medium] finding: it was never run.`];
+    return [`Verify command: ${command}. A new or changed test that this command does not run is a [medium] finding: it was never run.`, CI_DECISION_NOTE];
   }
   if (checks) {
     return [`Run the checks (${command}) with the mcp__llmide__run-checks tool after your change and fix what fails before you finish; the run runs them again after you and commits the change. For a finding you cannot fix by editing files (a CI file, a file mode, a check that needs the network, a choice the plan leaves open), change nothing and say so in one line.`];

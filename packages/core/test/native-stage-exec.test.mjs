@@ -1804,6 +1804,7 @@ test("a Factory agent step is told the Verify command, with its own note for pla
   assert.match(planMsg, /Verify command: `make test`\. Every new test must run from it/);
   assert.match(implMsg, /Run the checks \(`make test`\) with the mcp__llmide__run-checks tool/);
   assert.match(reviewMsg, /A new or changed test that this command does not run is a \[medium\] finding/);
+  assert.match(reviewMsg, /Rate any finding that needs a CI change \[decision\]/);
   assert.doesNotMatch(planMsg, /commits the change/);
 });
 
@@ -1829,6 +1830,7 @@ test("a Factory step review is pointed at TASK.md and PLAN.md", async () => {
   const impl = stage({ id: "i", name: "Implement", kind: "skill", command: null, skillId: "skills/test-driven-development" });
   await createStageDeps(ctx, loopOf([impl])).reviewStep(impl, { tree: "t" }, 1);
   assert.match(calls[0][1].body.message, /Requirements: the work item is \.factory\/TASK\.md and the plan is \.factory\/PLAN\.md/);
+  assert.match(calls[0][1].body.message, /Rate any finding that needs a CI change \[decision\]/);
 });
 
 test("in-step checks: Implement gets a check channel; an ask runs the approved Verify through the host and is answered", async () => {

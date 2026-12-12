@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: Factory reviewers (Review and step reviews) are told that no step can edit CI files, so a finding that needs
+  a CI change is `[decision]` (`CI_DECISION_NOTE`); a blocking one sent Implement into a protected file and stopped the run.
 - Core: Factory steps that write code or tests can run the loop's own checks while they work (`serveChecks`,
   `checkChannel` on the agent-run body; core API 181). The host still runs only the approved Verify steps.
 - Core: in a Factory run, a step after Verify that writes files (Test gaps, Doc review) makes the Verify steps run
