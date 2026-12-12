@@ -61,6 +61,19 @@ test("a nested Test input path copies the plan from the nested llm-doc/loop fold
   assert.equal(files.get(`${dir}/TEST-MAP.md`), "# Map\n");
 });
 
+test("a Regression loop reports under llm-doc/regression and names the files it checked", () => {
+  const at = new Date("2026-11-02T01:30:00Z");
+  const regression = { ...loop, config: { stages: [{ enabled: true, kind: "regressionSweep" }] } };
+  assert.equal(archiveDir(regression, at), "llm-doc/regression/2026/11/2026-11-02T01-30-00-regression");
+  const checked = {
+    ...outcome,
+    stages: [{ stage: { name: "Regression", severity: "blocking", kind: "regressionSweep" }, ok: false, output: "system/self-improvement/regressions/login.md: verify failed — boom\n" }],
+  };
+  const md = renderSummary(regression, checked, at);
+  assert.match(md, /## Regression/);
+  assert.match(md, /system\/self-improvement\/regressions\/login\.md: verify failed/);
+});
+
 test("the run report lives under llm-doc/loop/runs/<yyyy>/<MM>/<stamp>-<slug>, where the Library shows it", () => {
   const dir = archiveDir(loop, new Date("2026-11-02T01:30:00Z"));
   assert.match(dir, /^llm-doc\/loop\/runs\/2026\/11\/2026-11-02T01-30-00-[a-z0-9-]+$/);

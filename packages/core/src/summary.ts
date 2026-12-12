@@ -17,6 +17,11 @@ export function summaryPath(loop: LoopDefinition, at: Date): string {
   return `llm-doc/loop/${yyyy}/${mm}/${stamp}-${slug(loop.name)}.md`;
 }
 
+/** The project-relative report folder for a loop: a Regression loop reports under llm-doc/regression/. */
+export function archiveRoot(loop: LoopDefinition): string {
+  return (loop.config?.stages ?? []).some((s) => s.enabled === true && s.kind === "regressionSweep") ? "llm-doc/regression" : "llm-doc/loop/runs";
+}
+
 export function renderSummary(loop: LoopDefinition, outcome: LoopRunOutcome, at: Date): string {
   const lines = [
     "---", `title: "${loop.name} loop run"`, "loop: " + JSON.stringify(loop.name), `run_at: ${at.toISOString()}`,
@@ -25,6 +30,11 @@ export function renderSummary(loop: LoopDefinition, outcome: LoopRunOutcome, at:
     "", `**Result:** ${outcome.passed ? "passed" : "failed"} — ${outcome.statusSummary}`, "", "## Stages", "",
   ];
   for (const o of outcome.stages) lines.push(`- ${o.ok ? "✓" : "✗"} **${o.stage.name}** (${o.stage.severity})`);
+  // A Regression report lists the files it actually re-checked, not only the stage's pass/fail.
+  const regression = outcome.stages
+    .filter((o) => o.stage.kind === "regressionSweep")
+    .flatMap((o) => o.output.split("\n").filter((line) => /^.+\.md: /.test(line)));
+  if (regression.length) lines.push("", "## Regression", "", ...regression.map((line) => `- ${line}`));
   return lines.join("\n") + "\n";
 }
 
@@ -41,12 +51,13 @@ export interface RunArchiveFs extends SummaryFs {
 }
 
 /**
- * One folder per run, holding run.md and the plan it produced: llm-doc/loop/runs/<yyyy>/<MM>/<stamp>-<slug>/. It is
- * written into the MAIN tree even for worktree runs (the Library shows it under LLM DOC). It is the app's own report,
- * never the agent's edits, and is excluded from the run's ship diff and state copy.
+ * One folder per run, holding run.md and the plan it produced. A Regression loop reports under
+ * llm-doc/regression/<yyyy>/<MM>/<stamp>-<slug>/; every other loop keeps llm-doc/loop/runs/. It is written into the MAIN
+ * tree even for worktree runs (the Library shows it under LLM DOC). It is the app's own report, never the agent's
+ * edits, and is excluded from the run's ship diff and state copy.
  */
 export function archiveDir(loop: LoopDefinition, at: Date): string {
-  return summaryPath(loop, at).replace(/^llm-doc\/loop\//, "llm-doc/loop/runs/").replace(/\.md$/, "");
+  return summaryPath(loop, at).replace(/^llm-doc\/loop\//, `${archiveRoot(loop)}/`).replace(/\.md$/, "");
 }
 
 const PLAN_CANDIDATES = [

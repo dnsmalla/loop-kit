@@ -16,7 +16,7 @@ export interface AllPassesOpts {
 // The loop's own bookkeeping: its ledgers and run notes change on every pass and are not work. The same folders the
 // host leaves out of a run's diff (EXCLUDES in loop_worktree.rs); a loop's output under llm-doc/loop/docs or
 // llm-doc/loop/plan is work.
-const BOOKKEEPING = ["system/loop", "system/loop-runs", "system/loop-worktrees", "llm-doc/loop/test", "llm-doc/loop/runs", ".factory/"];
+const BOOKKEEPING = ["system/loop", "system/loop-runs", "system/loop-worktrees", "llm-doc/loop/test", "llm-doc/loop/runs", "llm-doc/regression", ".factory/"];
 
 /** True when at least one path lies outside the loop's bookkeeping folders. */
 export function hasRealProgress(paths: readonly string[]): boolean {

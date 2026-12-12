@@ -89,7 +89,7 @@ export function findingsText(entries: readonly FindingsEntry[], maxChars = FINDI
 export function isBookkeeping(path: string): boolean {
   const rel = path.replace(/^\.\//, "");
   if (rel.split("/").some((seg) => seg.toLowerCase() === ".factory")) return true;
-  return ["system/loop", "llm-doc/loop/test", "llm-doc/loop/runs"].some((dir) => rel === dir || rel.startsWith(`${dir}/`));
+  return ["system/loop", "llm-doc/loop/test", "llm-doc/loop/runs", "llm-doc/regression"].some((dir) => rel === dir || rel.startsWith(`${dir}/`));
 }
 
 /**

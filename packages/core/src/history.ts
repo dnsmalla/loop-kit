@@ -235,7 +235,7 @@ export function setRunRecordAutoShip(fs: Pick<FsApi, "read" | "write">, entry: P
 
 // The only summary paths Done/Discard may delete: a run's archive folder (`run.md` inside it) and the old single-note
 // summary. Anything else (absolute, `..`, another folder) is never removed.
-const RUN_ARCHIVE_RE = /^llm-doc\/loop\/runs\/\d{4}\/\d{2}\/[A-Za-z0-9._-]+\/run\.md$/;
+const RUN_ARCHIVE_RE = /^llm-doc\/(?:loop\/runs|regression)\/\d{4}\/\d{2}\/[A-Za-z0-9._-]+\/run\.md$/;
 const OLD_SUMMARY_RE = /^llm-doc\/loop\/\d{4}\/\d{2}\/[A-Za-z0-9._-]+\.md$/;
 const LEGACY_INDEX = "system/loop-runs/index.jsonl";
 const INDEX_CAS_ATTEMPTS = 5;
