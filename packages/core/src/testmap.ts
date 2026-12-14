@@ -13,6 +13,7 @@ export interface TestRoot { packageDir: string; testDir: string; runner: string;
 export interface TestStructure { generatedAt: string; roots: TestRoot[]; status: "ok" | "missing"; notes: string[] }
 export type TestMapFs = Pick<FsApi, "read" | "list" | "create" | "write">;
 
+const SAFE_DIR = /^[A-Za-z0-9._/-]+$/;
 export const SKIP = new Set([".git", "node_modules", ".build", ".swiftpm", "DerivedData", "dist", "build", "vendor"]);
 
 async function isDir(fs: TestMapFs, path: string): Promise<boolean> {
@@ -54,6 +55,9 @@ export async function detectTestStructure(fs: TestMapFs, repoPrefix: string, now
   for (const pkg of dirs) {
     const base = `${prefix}${pkg}`.replace(/\/+$/, "");
     const label = pkg || ".";
+    // The folder name goes into a shell command (`cd ${pkg} && npm test`): a repo folder named `x;touch pwned` or
+    // `my pkg` must not become part of that command, so such folders are listed as notes, never as test roots.
+    if (pkg && !SAFE_DIR.test(pkg)) { notes.push(`${label}: folder name has characters a test command cannot use; skipped`); continue; }
     const pkgJson = await file(fs, `${join(base, "package.json")}`);
     if (pkgJson) {
       try {

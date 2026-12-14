@@ -326,3 +326,14 @@ test("a walk that stops at the limit is in the test map's notes", async () => {
   assert.deepEqual(map.notes, [m.WALK_STOP_NOTE]);
   assert.equal(m.WALK_STOP_NOTE, "stopped after 20000 files; the map is incomplete");
 });
+
+test("a folder name that would change the test command is skipped, never run", async () => {
+  const s = await detectTestStructure(mem({
+    "x;touch pwned/package.json": '{"scripts":{"test":"vitest"}}',
+    "x;touch pwned/tests/a.test.ts": "",
+    "web/package.json": '{"scripts":{"test":"vitest"}}',
+    "web/tests/a.test.ts": "",
+  }), "", new Date("2026-01-01T00:00:00Z"));
+  assert.deepEqual(s.roots.map((r) => r.command), ["cd web && npm test"]);
+  assert.ok(s.notes.some((n) => n.startsWith("x;touch pwned:")));
+});
