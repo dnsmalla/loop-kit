@@ -221,3 +221,52 @@ test("a command the phone cancelled stops its runs; a merely expired lease does 
     assert.deepEqual(activeClaims(), []);
   }
 });
+
+test("a claimed command whose start throws is finished failed, not left holding its lease", async () => {
+  const w = world();
+  w.sendResult = () => { throw new Error("core is down"); };
+  w.claimable = [command("c1")];
+  const out = await pollOnce(w.deps);
+  assert.equal(out.claimed, 0);
+  const fin = posts(w, "/finish").at(-1);
+  assert.equal(fin.claimToken, "tok-c1");
+  assert.equal(fin.state, "failed");
+  assert.equal(fin.result.readyToShip, false);
+  assert.equal(fin.result.summary, "The Factory run could not start.");
+  assert.match(w.notices.at(-1), /core is down/, "the detail stays in the local notice");
+  assert.deepEqual(activeClaims(), []);
+});
+
+test("a finish post that fails after a start throw does not throw out of the poll", async () => {
+  const w = world();
+  w.sendResult = () => { throw new Error("file system rejected the project"); };
+  w.claimable = [command("c1")];
+  const base = w.deps.requestRaw;
+  w.deps.requestRaw = async (path, opts = {}) => {
+    if (path.endsWith("/finish")) throw new Error("network down");
+    return base(path, opts);
+  };
+  const out = await pollOnce(w.deps);
+  assert.equal(out.claimed, 0);
+  assert.deepEqual(activeClaims(), []);
+});
+
+test("a start error with absolute paths reaches only the local notice, never the phone", async () => {
+  const w = world();
+  w.sendResult = () => { throw new Error("ENOENT: no such file, open '/Users/someone/project/x'"); };
+  w.claimable = [command("c1")];
+  await pollOnce(w.deps);
+  const fin = posts(w, "/finish").at(-1);
+  assert.equal(fin.result.summary, "The Factory run could not start.");
+  assert.doesNotMatch(JSON.stringify(fin), /\/Users\/someone/);
+  assert.match(w.notices.at(-1), /\/Users\/someone\/project\/x/);
+});
+
+test("a partial start reports the issues that did not start, not 'not found'", async () => {
+  const w = world();
+  w.sendResult = () => ({ runIds: ["run-i-c1"], missing: ["i-c2"] });
+  w.claimable = [command("c1")];
+  await pollOnce(w.deps);
+  assert.deepEqual(posts(w, "/events").at(-1), { claimToken: "tok-c1", type: "progress", payload: { step: "1 issue(s) not started" } });
+  assert.deepEqual(activeClaims().map((c) => c.runIds), [["run-i-c1"]]);
+});

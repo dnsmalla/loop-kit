@@ -168,7 +168,18 @@ async function claimOne(deps: BusRunnerDeps, command: ClaimedCommand, projectRoo
   }
   const token = claim.body.claimToken;
   const issueIds = command.args.issueIds ?? [];
-  const started = await deps.sendItems(projectRoot, issueIds);
+  let started: { runIds: string[]; missing: string[] };
+  try {
+    started = await deps.sendItems(projectRoot, issueIds);
+  } catch (error) {
+    // The claim already holds the lease: finish it now, or the phone shows a run that never began until the lease expires.
+    // `post` swallows a failed finish post, so the lease expiry remains the fallback without throwing out of the poll.
+    // The phone gets a fixed sentence: the error may carry absolute paths. The detail stays in the local notice only.
+    const detail = error instanceof Error ? error.message : String(error);
+    await post(deps, `/bus/commands/${command.id}/finish`, { claimToken: token, state: "failed", result: finishResult("failed", "The Factory run could not start.") });
+    deps.notice?.(`The Factory run could not start: ${detail}`);
+    return false;
+  }
   if (started.runIds.length === 0) {
     // Nothing could start (the issues are gone, or a run was refused): finish the command so it does not hold the lease.
     const reason = started.missing.length > 0 ? `No Factory run started: ${started.missing.length} issue(s) were not found.` : "No Factory run started.";
@@ -177,7 +188,7 @@ async function claimOne(deps: BusRunnerDeps, command: ClaimedCommand, projectRoo
     return false;
   }
   claims.set(command.id, { command, token, projectRoot, runIds: started.runIds, lastProgressAt: deps.now(), lastStep: null });
-  if (started.missing.length > 0) await post(deps, `/bus/commands/${command.id}/events`, { claimToken: token, type: "progress", payload: { step: `${started.missing.length} issue(s) not found` } });
+  if (started.missing.length > 0) await post(deps, `/bus/commands/${command.id}/events`, { claimToken: token, type: "progress", payload: { step: `${started.missing.length} issue(s) not started` } });
   return true;
 }
 
