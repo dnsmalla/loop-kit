@@ -78,6 +78,12 @@ export interface LoopRunHost {
   readRepoConfig(): RepoConfig;
   /** The desktop notification of a finished run. */
   notify?(passed: boolean): void;
+  /**
+   * A passed run has stages but has not written its record yet. The host may return a replacement outcome; a refusal
+   * or thrown error records the run as failed. This is the gate for work that belongs to a Loop but is not a stage
+   * (for example filing the plan's accepted issue groups), so the record never claims a pass while that work failed.
+   */
+  afterRun?(e: { projectRoot: string; loop: LoopDefinition; outcome: LoopRunOutcome }): Promise<LoopRunOutcome | void | undefined>;
   /** A Self-Heal incident for a run that broke (not a stage verdict). */
   reportIncident?(message: string): void;
   /** A run a failing check ended (regression-incident.ts); the host records it only for the app's own checkout. */
@@ -347,7 +353,16 @@ async function runPrepared(d: LoopRunDeps, host: LoopRunHost, c: LoopRunContext,
     if (failedCheck) try { host.reportFailedCheck?.(projectRoot, failedCheck); } catch { /* a listener must not stop the run's end */ }
     // The record, archive and state copy-back need the run's project open, and a cancelled run needs it too.
     await c.holdForProject();
-    const settled = await settleOutcome(d, c, target, p, outcome, archiveLog, started, trail);
+    let finalOutcome = outcome;
+    if (outcome.passed && !outcome.cancelled && host.afterRun) {
+      try {
+        const next = await host.afterRun({ projectRoot, loop: target, outcome });
+        if (next) finalOutcome = next;
+      } catch (e) {
+        finalOutcome = { ...outcome, passed: false, errored: true, statusSummary: `After-run gate failed: ${e instanceof Error ? e.message : String(e)}` };
+      }
+    }
+    const settled = await settleOutcome(d, c, target, p, finalOutcome, archiveLog, started, trail);
     const finished = await finishLoopRun({
       host: d.host,
       appendRecord: (entry, record) => d.appendRecord(fs, entry, record),
@@ -363,14 +378,14 @@ async function runPrepared(d: LoopRunDeps, host: LoopRunHost, c: LoopRunContext,
       log: c.log,
       setNotice: (text) => { c.log(text); c.notice(text); },
     }, {
-      loop: target, outcome, started, trigger: runTrigger(c.request.scheduled === true), activeRun, start: null, projectRoot, runPrefix: prefix,
+      loop: target, outcome: finalOutcome, started, trigger: runTrigger(c.request.scheduled === true), activeRun, start: null, projectRoot, runPrefix: prefix,
       leftoverFiles: p.leftoverFiles, mergedMr: p.mergedMr, changedPaths: settled.changedPaths, summaryPath: settled.summaryPath,
       needsDecision: null, gitRoot: () => runRoot(projectRoot, activeRun, p.workRoot),
     });
     // Held for review, or the shipper was blocked: the run's record carries it, and the Ship panel on the Loop page is the manual path.
     const ship = finished.manualShip;
     if (ship) c.log("Waiting for review: open this run on the Loop page to review its diff and ship it.");
-    c.onFinished({ outcome, manualShip: ship && activeRun ? manualShipOf(ship, activeRun, target.name) : null, awaitingReview: finished.awaitingReview, statusSummary: finished.statusSummary });
+    c.onFinished({ outcome: finalOutcome, manualShip: ship && activeRun ? manualShipOf(ship, activeRun, target.name) : null, awaitingReview: finished.awaitingReview, statusSummary: finished.statusSummary });
   } finally {
     clearInflight(store, runId);
     if (activeRun) await copyStateBackIfMissed({ syncStateBack: async () => { await d.host("loop_worktree_state_sync", { runId: activeRun.runId, direction: "out" }); } }, stateSavedBack);

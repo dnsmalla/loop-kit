@@ -516,3 +516,26 @@ test("a resumed Factory run clears the Stop left from its last run before it loo
   assert.deepEqual(world.calls[begin][1], { runId: "r-old" });
   assert.ok(begin < names.indexOf("loop_worktree_list"), "cleared before the reused worktree is looked up");
 });
+
+test("a pre-record after-run gate can fail a passed run and its record", async () => {
+  let seen = 0;
+  setup({}, { afterRun: async ({ outcome }) => { seen += 1; return { ...outcome, passed: false, errored: true, statusSummary: "issue gate failed" }; } });
+  start(byKey("plan"));
+  await settle();
+  await finish(0, PASSED);
+  assert.equal(seen, 1);
+  assert.equal(world.records.length, 1);
+  assert.equal(world.records[0].entry.statusCode, "error");
+  assert.match(world.records[0].entry.statusSummary, /issue gate failed/);
+  assert.match(world.finishedInfo[0].statusSummary, /issue gate failed/);
+});
+
+test("an after-run gate does not run for a failed stage", async () => {
+  let seen = 0;
+  setup({}, { afterRun: async ({ outcome }) => { seen += 1; return outcome; } });
+  start(byKey("test"));
+  await settle();
+  await finish(0, FAILED);
+  assert.equal(seen, 0);
+  assert.equal(world.records.length, 1);
+});
