@@ -5,9 +5,9 @@
 import type { LoopDefinition } from "./model.ts";
 import { WRITES_CODE, isActiveStage, procOf, type StageIdent } from "./processes.ts";
 
-// Built-in loops keep exactly their old rule: only the keys regression and plan are check-only. A loop without a key
+// Built-in loops keep their rule: Regression, Plan and Issue Generation are check-only. A loop without a key
 // (made from a template, Duplicate or the catalog) is check-only only when every step is read-only.
-const CHECK_ONLY_KEYS: ReadonlySet<string> = new Set(["regression", "plan"]);
+const CHECK_ONLY_KEYS: ReadonlySet<string> = new Set(["regression", "plan", "issue-generation"]);
 // The only skill steps known not to edit the project: the Plan family writes planning documents. Any other skill step
 // (including Refactor Plan, Doc Index and custom skills) can edit files, as can a regression sweep (it repairs code).
 const READ_ONLY_SKILLS: ReadonlySet<string> = new Set(["plan.index", "plan.director"]);
