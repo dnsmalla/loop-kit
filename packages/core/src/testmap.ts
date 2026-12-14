@@ -14,6 +14,14 @@ export interface TestStructure { generatedAt: string; roots: TestRoot[]; status:
 export type TestMapFs = Pick<FsApi, "read" | "list" | "create" | "write">;
 
 const SAFE_DIR = /^[A-Za-z0-9._/-]+$/;
+// The `cd <dir> &&` prefix is later rewritten by scopeStructure's `^cd [^&]+&&` match, so a name with `&` (or a control
+// character) cannot be expressed safely; any other name (Japanese, spaces, quotes) is single-quoted.
+const UNUSABLE_DIR = /[&\u0000-\u001f\u007f]/;
+
+/** `dir` as a shell word for `cd`: bare when plainly safe, else single-quoted with embedded quotes escaped. */
+export function cdArg(dir: string): string {
+  return SAFE_DIR.test(dir) ? dir : `'${dir.replace(/'/g, "'\\''")}'`;
+}
 export const SKIP = new Set([".git", "node_modules", ".build", ".swiftpm", "DerivedData", "dist", "build", "vendor"]);
 
 async function isDir(fs: TestMapFs, path: string): Promise<boolean> {
@@ -55,16 +63,16 @@ export async function detectTestStructure(fs: TestMapFs, repoPrefix: string, now
   for (const pkg of dirs) {
     const base = `${prefix}${pkg}`.replace(/\/+$/, "");
     const label = pkg || ".";
-    // The folder name goes into a shell command (`cd ${pkg} && npm test`): a repo folder named `x;touch pwned` or
-    // `my pkg` must not become part of that command, so such folders are listed as notes, never as test roots.
-    if (pkg && !SAFE_DIR.test(pkg)) { notes.push(`${label}: folder name has characters a test command cannot use; skipped`); continue; }
+    // The folder name goes into a shell command (`cd <dir> && npm test`), so it is quoted (cdArg): a folder named
+    // `x;touch pwned` must stay one argument. A name cdArg cannot carry is a note, never a test root.
+    if (pkg && UNUSABLE_DIR.test(pkg)) { notes.push(`${label}: folder name has characters a test command cannot use; skipped`); continue; }
     const pkgJson = await file(fs, `${join(base, "package.json")}`);
     if (pkgJson) {
       try {
         const script = (JSON.parse(pkgJson) as { scripts?: Record<string, unknown> }).scripts?.test;
         if (typeof script === "string" && script.trim() && !/^echo\b/.test(script.trim())) {
           const testDir = await firstDir(fs, base, ["tests", "test", "__tests__", "src/__tests__"]);
-          if (testDir) roots.push({ packageDir: pkg, testDir: `${pkg ? `${pkg}/` : ""}${testDir}`, runner: script.includes("jest") ? "jest" : "npm", command: pkg ? `cd ${pkg} && npm test` : "npm test", languages: ["mjs", "js"] });
+          if (testDir) roots.push({ packageDir: pkg, testDir: `${pkg ? `${pkg}/` : ""}${testDir}`, runner: script.includes("jest") ? "jest" : "npm", command: pkg ? `cd ${cdArg(pkg)} && npm test` : "npm test", languages: ["mjs", "js"] });
           else notes.push(`${label}: package.json has a test script but no test directory`);
         }
       } catch { notes.push(`${label}: package.json is not valid JSON`); }
@@ -73,17 +81,17 @@ export async function detectTestStructure(fs: TestMapFs, repoPrefix: string, now
     if (pkgSwift?.includes(".testTarget(")) {
       const names = [...pkgSwift.matchAll(/\.testTarget\(\s*name:\s*"([^"]+)"/g)].map((m) => m[1]);
       const testDir = await firstDir(fs, base, names.map((n) => `Tests/${n}`));
-      if (testDir) roots.push({ packageDir: pkg, testDir: `${pkg ? `${pkg}/` : ""}${testDir}`, runner: "xctest", command: pkg ? `cd ${pkg} && swift test` : "swift test", languages: ["swift"] });
+      if (testDir) roots.push({ packageDir: pkg, testDir: `${pkg ? `${pkg}/` : ""}${testDir}`, runner: "xctest", command: pkg ? `cd ${cdArg(pkg)} && swift test` : "swift test", languages: ["swift"] });
       else notes.push(`${label}: Package.swift has a testTarget but no Tests directory`);
     }
     const pyDir = await firstDir(fs, base, ["tests", "test"]);
     // conftest.py usually sits inside the tests folder rather than next to it.
     if (await pytestConfigured(fs, base) || (pyDir !== null && await file(fs, join(base, `${pyDir}/conftest.py`)) !== null)) {
-      if (pyDir) roots.push({ packageDir: pkg, testDir: `${pkg ? `${pkg}/` : ""}${pyDir}`, runner: "pytest", command: pkg ? `cd ${pkg} && ${pytestCommand()}` : pytestCommand(), languages: ["py"] });
+      if (pyDir) roots.push({ packageDir: pkg, testDir: `${pkg ? `${pkg}/` : ""}${pyDir}`, runner: "pytest", command: pkg ? `cd ${cdArg(pkg)} && ${pytestCommand()}` : pytestCommand(), languages: ["py"] });
       else notes.push(`${label}: pytest configured but no tests directory`);
     }
-    if (await file(fs, `${join(base, "go.mod")}`) !== null) roots.push({ packageDir: pkg, testDir: pkg || ".", runner: "go", command: pkg ? `cd ${pkg} && go test ./...` : "go test ./...", languages: ["go"] });
-    if (await file(fs, `${join(base, "Cargo.toml")}`) !== null) roots.push({ packageDir: pkg, testDir: pkg || ".", runner: "cargo", command: pkg ? `cd ${pkg} && cargo test` : "cargo test", languages: ["rs"] });
+    if (await file(fs, `${join(base, "go.mod")}`) !== null) roots.push({ packageDir: pkg, testDir: pkg || ".", runner: "go", command: pkg ? `cd ${cdArg(pkg)} && go test ./...` : "go test ./...", languages: ["go"] });
+    if (await file(fs, `${join(base, "Cargo.toml")}`) !== null) roots.push({ packageDir: pkg, testDir: pkg || ".", runner: "cargo", command: pkg ? `cd ${cdArg(pkg)} && cargo test` : "cargo test", languages: ["rs"] });
   }
   return { generatedAt: now.toISOString(), roots, status: roots.length ? "ok" : "missing", notes };
 }

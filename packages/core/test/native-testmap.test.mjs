@@ -327,13 +327,18 @@ test("a walk that stops at the limit is in the test map's notes", async () => {
   assert.equal(m.WALK_STOP_NOTE, "stopped after 20000 files; the map is incomplete");
 });
 
-test("a folder name that would change the test command is skipped, never run", async () => {
+test("an unusual folder name is quoted into one cd argument; one with & is skipped", async () => {
   const s = await detectTestStructure(mem({
     "x;touch pwned/package.json": '{"scripts":{"test":"vitest"}}',
     "x;touch pwned/tests/a.test.ts": "",
+    "テスト 用/package.json": '{"scripts":{"test":"vitest"}}',
+    "テスト 用/tests/a.test.ts": "",
+    "a&b/package.json": '{"scripts":{"test":"vitest"}}',
+    "a&b/tests/a.test.ts": "",
     "web/package.json": '{"scripts":{"test":"vitest"}}',
     "web/tests/a.test.ts": "",
   }), "", new Date("2026-01-01T00:00:00Z"));
-  assert.deepEqual(s.roots.map((r) => r.command), ["cd web && npm test"]);
-  assert.ok(s.notes.some((n) => n.startsWith("x;touch pwned:")));
+  assert.deepEqual(s.roots.map((r) => r.command).sort(), ["cd 'x;touch pwned' && npm test", "cd 'テスト 用' && npm test", "cd web && npm test"].sort());
+  assert.ok(s.notes.some((n) => n.startsWith("a&b:")));
+  assert.equal(m.cdArg("it's"), "'it'\\''s'");
 });

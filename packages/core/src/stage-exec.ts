@@ -32,7 +32,7 @@ import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } 
 import { noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
 import { checkSkillResult, planFiles } from "./step-contract.ts";
 import { AGENT_TRANSPORT_GRACE_MS, changedPathsNow, dirtyBefore, guardProtected, haltOn, normaliseRel, runChangesNow, stopReason, wroteReport } from "./stage-guard.ts";
-import { buildTestMap, detectTestStructure, ledgerDiff, parseTestResults, readLedger, writeLedger, writeTestMap, writeTestStructure, type TestStructure } from "./testmap.ts";
+import { buildTestMap, cdArg, detectTestStructure, ledgerDiff, parseTestResults, readLedger, writeLedger, writeTestMap, writeTestStructure, type TestStructure } from "./testmap.ts";
 import { STEP_REVIEWS_FILE } from "./review.ts";
 import { scanTestPrune, writeTestPrune } from "./testprune.ts";
 import { changedPathArgs, repoPrefixFor, stageHostArgs } from "./worktree-run.ts";
@@ -608,7 +608,7 @@ export function scopeStructure(structure: TestStructure, inputPath: string): Tes
     roots: structure.roots.map((r) => {
       const packageDir = r.packageDir ? `${inputPath}/${r.packageDir}` : inputPath;
       const bare = r.command.replace(/^cd [^&]+&&\s*/, "");
-      return { ...r, packageDir, testDir: `${inputPath}/${r.testDir}`, command: `cd ${packageDir} && ${bare}` };
+      return { ...r, packageDir, testDir: `${inputPath}/${r.testDir}`, command: `cd ${cdArg(packageDir)} && ${bare}` };
     }),
   };
 }
