@@ -87,6 +87,10 @@ export interface LoopEngineConfig {
    * uses that issue; any other run opens one in the run's repository. Off by default: it writes to the hosted repo.
    */
   issueTrail?: boolean;
+  /** The Issue Generation starter: write the issue plan artifact without filing issues; publish later via Plan → Issues. */
+  issuePreview?: boolean;
+  /** Optional Issue Generation target "github:owner/repo" or "gitlab:group/project"; blank = the project's active repo. */
+  issueTarget?: string;
   /** Seconds to hold between one stage finishing and the next starting, so files, git and the core settle. 0 = none. */
   stageDelaySeconds: number;
   refactorBatchesPerRun: number | null;
@@ -235,6 +239,8 @@ export function decodeConfig(v: unknown): LoopEngineConfig {
     alwaysUseWorktree: o.isolationDefault === true ? bool(o.alwaysUseWorktree, true) : true,
     openMergeRequest: bool(o.openMergeRequest, true),
     issueTrail: bool(o.issueTrail, false),
+    issuePreview: bool(o.issuePreview, false),
+    issueTarget: str(o.issueTarget) ?? undefined,
     stageDelaySeconds: stageDelay(o.stageDelaySeconds),
     refactorBatchesPerRun: num(o.refactorBatchesPerRun),
     maxCostUsd: num(o.maxCostUsd),
@@ -337,6 +343,8 @@ function encodeConfig(c: LoopEngineConfig): Record<string, unknown> {
     isolationDefault: true,
     openMergeRequest: c.openMergeRequest,
     ...(c.issueTrail ? { issueTrail: true } : {}),
+    ...(c.issuePreview ? { issuePreview: true } : {}),
+    ...(c.issueTarget ? { issueTarget: c.issueTarget } : {}),
     ...(c.stageDelaySeconds !== 2 ? { stageDelaySeconds: c.stageDelaySeconds } : {}),
     ...(c.repairModel !== null ? { repairModel: c.repairModel } : {}),
     ...(c.refactorBatchesPerRun !== null ? { refactorBatchesPerRun: c.refactorBatchesPerRun } : {}),

@@ -9,6 +9,7 @@ const cfg = (openMergeRequest) => ({ openMergeRequest });
 test("Regression and Plan only check; every other loop does not", () => {
   assert.equal(isCheckOnlyLoop({ defaultKey: "regression" }), true);
   assert.equal(isCheckOnlyLoop({ defaultKey: "plan" }), true);
+  assert.equal(isCheckOnlyLoop({ defaultKey: "issue-generation" }), true);
   assert.equal(isCheckOnlyLoop({ defaultKey: "refactor" }), false);
   assert.equal(isCheckOnlyLoop({ defaultKey: "test" }), false);
   assert.equal(isCheckOnlyLoop({ defaultKey: null }), false);
