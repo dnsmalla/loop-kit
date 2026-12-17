@@ -652,7 +652,7 @@ test("loopback: a failed Verify re-runs the runOnce code stage with the test out
     repair: noRepair,
   }));
   assert.deepEqual(calls, [["impl", null], ["v", null], ["impl", 2], ["v", null]]);
-  assert.deepEqual(contexts[1], { round: 2, maxRounds: 3, findings: "Round 1 (tests)\nboom" });
+  assert.deepEqual(contexts[1], { round: 2, maxRounds: 3, findings: "Round 1 (tests)\nboom", source: "tests" });
   assert.equal(out.passed, true);
   assert.equal(out.iterationsUsed, 2);
 });

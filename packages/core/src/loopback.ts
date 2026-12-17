@@ -11,7 +11,7 @@ export type LoopbackReason = "tests" | "review" | "limit" | "nochange" | "baseli
 
 export interface LoopbackSummary { rounds: number; maxRounds: number; reason: LoopbackReason; findings: string; stopped: boolean }
 /** What a code stage is told when it is re-run after a failed round. */
-export interface LoopbackContext { round: number; maxRounds: number; findings: string }
+export interface LoopbackContext { round: number; maxRounds: number; findings: string; /** What sent the run back; `findings` is that round alone. */ source?: FindingsEntry["source"] }
 export interface FindingsEntry { round: number; source: "tests" | "review"; text: string }
 export interface LoopbackGroup { codeStages: LoopStage[]; verifyIds: string[]; closerId: string }
 

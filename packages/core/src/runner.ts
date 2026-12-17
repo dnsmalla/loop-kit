@@ -470,7 +470,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       const t0 = Date.now();
       if (deps.isCancelled?.()) return cancelledOutcome();
       // Only the latest round: the check that failed it judged the whole change again, so earlier rounds are fixed or repeated.
-      const loopbackContext: LoopbackContext | undefined = codeGroup && (groupFindings.get(codeGroup.closerId)?.length ?? 0) > 0 ? { round: iteration, maxRounds, findings: findingsText((groupFindings.get(codeGroup.closerId) ?? []).slice(-1)) } : undefined;
+      const loopbackContext: LoopbackContext | undefined = codeGroup && (groupFindings.get(codeGroup.closerId)?.length ?? 0) > 0 ? { round: iteration, maxRounds, findings: findingsText((groupFindings.get(codeGroup.closerId) ?? []).slice(-1)), source: groupFindings.get(codeGroup.closerId)?.at(-1)?.source } : undefined;
       const result = await deps.runStage(stage, outcomes, loopbackContext);
       stageRan = true;
       const outcome = { stage, ok: result.ok, output: result.output, durationMs: result.durationMs ?? Date.now() - t0, usage: result.usage };

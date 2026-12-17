@@ -1618,6 +1618,41 @@ test("recordFindings appends each round to .factory/FINDINGS.md; only a review g
   assert.equal(files[plan], "# Plan\n", "another loop has no Factory plan to update");
 });
 
+test("a step sent back with review tasks open is ordered to do only those, in every run mode", async () => {
+  const { FACTORY_TEMPLATE, configFor } = await import("../src/factory.ts");
+  const { planWithReviewFixes } = await import("../src/plan-review.ts");
+  const implementOf = (config) => config.stages.find((s) => s.id === "factory/implement");
+  const standard = implementOf(FACTORY_TEMPLATE.config);
+  const order = async (s, source, { plan = "# Plan\n", loop = {} } = {}) => {
+    const { core, calls } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: ["a.ts"], createdPaths: [] });
+    const { ctx } = ctxOf({ host: fakeHost({}).host, core, fs: notesFs({ "system/loop-worktrees/r1/.factory/PLAN.md": plan }).fs });
+    await createStageDeps(ctx, { ...loopOf([s]), ...loop }).runStage(s, [], { round: 2, maxRounds: 3, source, findings: `Round 1 (${source})\n- [high] fix a\n- [low] rename b` });
+    return calls.find(([p]) => p === "/kb/loop/agent-run")[1].body.message;
+  };
+  const review = await order(standard, "review");
+  assert.match(review, /^This is a fix round\./);
+  assert.match(review, /- \[ \] \[high\] fix a/);
+  assert.doesNotMatch(review, /Implement \.factory\/PLAN\.md|Target path:|rename b|own instructions/);
+  for (const mode of ["continue", "sendBack", "rework", "humanReview"]) {
+    const s = implementOf(configFor(mode, FACTORY_TEMPLATE.config));
+    const message = await order(s, "review");
+    assert.notEqual(s.prompt, standard.prompt, `${mode} adds a line`);
+    assert.match(message, /^This is a fix round\./, mode);
+    assert.doesNotMatch(message, /Implement \.factory\/PLAN\.md/, mode);
+    assert.ok(message.includes(s.prompt.slice(standard.prompt.length).trim()), `${mode} keeps its line`);
+  }
+  assert.match(await order({ ...standard, prompt: "My own rules." }, "review"), /^This is a fix round\.[\s\S]*own instructions[\s\S]*My own rules\./);
+  // Tests failed: the plan may be unfinished, unless a review's tasks are open in it.
+  assert.match(await order(standard, "tests"), /^Implement \.factory\/PLAN\.md[\s\S]*Target path: \.factory\/PLAN\.md/);
+  const open = await order(standard, "tests", { plan: planWithReviewFixes("# Plan\n", { round: 1, source: "review", text: "- [high] x" }) });
+  assert.match(open, /^This is a fix round\.[\s\S]*Round 1 \(tests\)/);
+  assert.match(await order(standard, "review", { loop: { defaultKey: "regression" } }), /^Implement \.factory\/PLAN\.md[\s\S]*rename b/, "another loop is unchanged");
+  const second = { ...standard, id: "custom/x-1", name: "Extra", prompt: "Extra work." };
+  const extra = await order(second, "review");
+  assert.match(extra, /^Extra work\./);
+  assert.doesNotMatch(extra, /rename b/, "every code step gets the same tasks");
+});
+
 test("a review starts from a plan without the last review's tasks, so an approval leaves none open", async () => {
   const plan = "system/loop-worktrees/r1/.factory/PLAN.md";
   const review = stage({ id: "s7", name: "Review", kind: "skill", command: null, skillId: "skills/factory-review", outputPath: ".factory/REVIEW.md" });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planWithReviewFixes, planWithoutReviewFixes } from "../src/plan-review.ts";
+import { planWithReviewFixes, planWithoutReviewFixes, reviewTasks } from "../src/plan-review.ts";
 
 const review = (text, round = 1) => ({ round, source: "review", text });
 const REVIEW = "# Review\n\n## Findings\n\n- [high] `a.ts:3` \u2014 wrong\n  more on it\n- [low] `b.ts:1` \u2014 name\n- [decision] pick one\n- [medium] `c.ts:9` \u2014 no test\n\n## Checked\n\n- Tests: missing\n\nVerdict: changes";
@@ -33,4 +33,10 @@ test("Windows line ends, numbered or bold findings and a detail after a blank li
 test("a review with no listed finding is kept whole, inside a fence it cannot close", () => {
   const out = planWithReviewFixes("# Plan\n", review("Broken:\n```\ncode\n```"));
   assert.ok(out.includes("````markdown\nBroken:\n```\ncode\n```\n````"));
+});
+
+test("a wrapped finding stays whole, and a finding that cannot be picked out keeps the whole review", () => {
+  assert.equal(reviewTasks("- [high] one\nwraps here\n- [low] two\nnot this\n\nVerdict: changes"), "- [ ] [high] one\nwraps here");
+  const odd = "- [high] one\n\nAlso [medium] in prose";
+  assert.equal(reviewTasks(odd), odd);
 });

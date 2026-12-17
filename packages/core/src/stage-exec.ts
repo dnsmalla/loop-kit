@@ -29,7 +29,7 @@ import { hasProcess, procOf, type StageIdent } from "./processes.ts";
 import { isLintFixerBlockedPath, isPytestIniPath, isTestFileName, protectedPaths, revertPlan } from "./protected.ts";
 import { REGRESSIONS_DIR, faultsRootsFor, runRegression } from "./regression.ts";
 import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } from "./runner.ts";
-import { planWithReviewFixes, planWithoutReviewFixes } from "./plan-review.ts";
+import { hasReviewFixes, reviewFixOrder, planWithReviewFixes, planWithoutReviewFixes, reviewTasks } from "./plan-review.ts";
 import { skillNotFoundText } from "./required-skills.ts";
 import { noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
 import { checkSkillResult, planFiles } from "./step-contract.ts";
@@ -321,7 +321,10 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
     }
   }
   // A built-in stage that is still unedited runs the registry prompt, the same text the editor shows.
-  const parts = [stagePromptText(s, registrySource(s))?.trim() || `Run the ${s.name} skill for this loop.`];
+  // Sent back with review tasks open: by the review itself, or by tests that failed before those tasks were all done.
+  const sentBack = loopback !== undefined && isFactoryLoop(target);
+  const reviewFix = sentBack && factoryRole(s) === "implement" && (loopback.source === "review" || hasReviewFixes(await readRunFile(ctx, PLAN_FILE) ?? ""));
+  const parts = reviewFix ? reviewFixOrder(s.prompt) : [stagePromptText(s, registrySource(s))?.trim() || `Run the ${s.name} skill for this loop.`];
   const lessons = addendumSection(s);
   if (lessons) parts.push(lessons);
   if (target.goal) parts.push(`Loop goal: ${target.goal}`);
@@ -343,7 +346,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   let targetPath = scoped && s.skillId === "skills/refactor-planner" ? inputPath : s.targetPath;
   // A stored Test Write stage still names TEST-MAP.md; its unedited (registry) prompt now works the step plan instead.
   if (procOf(s) === "test.write" && followsRegistry(s) && targetPath === "llm-doc/loop/test/TEST-MAP.md") targetPath = TEST_PLAN_PATH;
-  if (targetPath) parts.push(`Target path: ${targetPath}`);
+  if (targetPath && !reviewFix) parts.push(`Target path: ${targetPath}`);
   const outputPath = scoped && REFACTOR_MOVE_SKILLS.has(s.skillId) ? inputPath : s.outputPath;
   if (outputPath) parts.push(`Output path: ${outputPath}`);
   if (scoped) parts.push(`Input path: ${inputPath} (relative to the repository root). Work ONLY on code under this path: every file you plan, cover, move or edit must be inside it. Code outside it may change only by import or reference updates that a move inside it requires.`);
@@ -367,7 +370,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   if (loopback && loopback.findings.trim() !== "") {
     parts.push(`Round ${loopback.round} of ${loopback.maxRounds}.`);
     if (writesTests) parts.push(testFixRoundNote([...(halt.createdTestsByStage?.get(s.id) ?? [])]));
-    parts.push(findingsSection(loopback.findings));
+    parts.push(findingsSection(sentBack && loopback.source === "review" ? reviewTasks(loopback.findings) : loopback.findings));
   }
   // Tests this stage created earlier in the run are untracked, so they look dirty but are not the user's edits.
   const earlierOwn = new Set(halt.createdTestsByStage?.get(s.id) ?? []);
