@@ -12,12 +12,15 @@ export const DETECTED_STRUCTURE = "<detected-structure-command>";
 // treating it as absent makes the Loop report "no test command" for a project that has one.
 const NOT_FOUND_CODES = new Set(["not_found", "missing", "ENOENT"]);
 
+/** True when a host error says the file or folder does not exist. */
+export const isNotFound = (e: unknown): boolean => NOT_FOUND_CODES.has(hostErrorCode(e));
+
 async function exists(fs: DetectFs, path: string, limit = 200_000): Promise<boolean> {
   try {
     const r = await fs.read(path, limit);
     return r.status === "ok";
   } catch (e) {
-    if (NOT_FOUND_CODES.has(hostErrorCode(e))) return false;
+    if (isNotFound(e)) return false;
     throw e;
   }
 }
@@ -28,7 +31,7 @@ async function readOptionalText(fs: DetectFs, path: string, limit: number): Prom
     const r = await fs.read(path, limit);
     return r.status === "ok" ? r.text : null;
   } catch (e) {
-    if (NOT_FOUND_CODES.has(hostErrorCode(e))) return null;
+    if (isNotFound(e)) return null;
     throw e;
   }
 }
@@ -53,7 +56,7 @@ async function linkedCloneNames(fs: DetectFs): Promise<string[]> {
     const listed = await fs.list("code");
     return listed.entries.filter((e) => e.kind === "dir").map((e) => e.name);
   } catch (e) {
-    if (NOT_FOUND_CODES.has(hostErrorCode(e))) return [];
+    if (isNotFound(e)) return [];
     throw e;
   }
 }

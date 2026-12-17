@@ -216,3 +216,37 @@ test("runRegression reads every fault root, keeps project-relative rels, and ded
   assert.equal(r.checked, 2);
   assert.deepEqual(seen.sort(), ["code/app/system/faults/b.md", "system/faults/a.md"]);
 });
+
+test("a missing faults folder is no faults: the sweep passes with nothing checked", async () => {
+  const fs = { async list() { throw Object.assign(new Error("no such folder"), { code: "not_found" }); }, async read() { throw new Error("must not read"); } };
+  const r = await runRegression(fs, "system/faults", { async verify() { throw new Error("must not run"); }, async ask() { return ""; } });
+  assert.equal(r.passed, true);
+  assert.equal(r.checked, 0);
+  assert.deepEqual(r.failures, []);
+});
+
+test("a faults folder that cannot be listed fails the sweep and names the folder", async () => {
+  const fs = { async list() { throw Object.assign(new Error("permission denied"), { code: "permission_denied" }); }, async read() { throw new Error("must not read"); } };
+  const r = await runRegression(fs, "system/faults", { async verify() { return { ok: true, output: "" }; }, async ask() { return ""; } });
+  assert.equal(r.passed, false);
+  assert.equal(r.checked, 0);
+  assert.deepEqual(r.failures, ["could not list system/faults: permission denied"]);
+});
+
+test("one unreadable fault fails the sweep and names the file; the readable faults are still checked", async () => {
+  const base = listerOf(twoFaults());
+  const fs = { list: base.list, async read(p) { if (p.endsWith("b.md")) throw Object.assign(new Error("I/O error"), { code: "io" }); return base.read(p); } };
+  const checked = [];
+  const r = await runRegression(fs, "system/faults", { async verify(f) { checked.push(f.rel); return { ok: true, output: "" }; }, async ask() { return ""; } });
+  assert.equal(r.passed, false);
+  assert.deepEqual(checked, ["system/faults/a.md"]);
+  assert.deepEqual(r.failures, ["could not read system/faults/b.md: I/O error"]);
+});
+
+test("a fault over 2 MB is skipped and shown as a note, not a failure", async () => {
+  const base = listerOf({ "system/faults/big.md": "x" });
+  const fs = { list: base.list, async read() { return { status: "too_large", text: null, hash: null }; } };
+  const r = await runRegression(fs, "system/faults", { async verify() { throw new Error("must not run"); }, async ask() { return ""; } });
+  assert.equal(r.passed, true);
+  assert.deepEqual(r.notes, ["system/faults/big.md: skipped (over 2 MB)"]);
+});

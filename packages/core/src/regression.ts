@@ -3,6 +3,7 @@
 // The semantic judge is injected by the screen (deps.judge), and a failed sweep is repaired by the generic runner repair;
 // without a judge a textual mismatch is reported, never silently passed.
 import type { FsApi } from "./types/fs.ts";
+import { isNotFound } from "./environment.ts";
 
 export interface FaultReport { rel: string; prompt: string; response: string; verify: string | null }
 export type RegressionFs = Pick<FsApi, "read" | "list">;
@@ -74,20 +75,35 @@ export function parseFault(text: string): Omit<FaultReport, "rel"> | null {
   return { prompt: fields.prompt, response: fields.response, verify: fields.verify?.trim() || null };
 }
 
-async function fixedFaults(fs: RegressionFs, base: string, out: FaultReport[] = [], parse = parseFault): Promise<FaultReport[]> {
+/** What reading the fault folders could not do: failures fail the sweep, notes are shown and pass it. */
+interface ReadIssues { failures: string[]; notes: string[] }
+
+/**
+ * Fixed faults under `base`. A missing folder is simply "no faults"; any other list or read error is recorded as a
+ * failure, not skipped, so an unreadable folder cannot pass the sweep with nothing checked.
+ */
+async function fixedFaults(fs: RegressionFs, base: string, out: FaultReport[] = [], parse = parseFault, issues: ReadIssues = { failures: [], notes: [] }): Promise<FaultReport[]> {
   let entries;
-  try { entries = (await fs.list(base)).entries; } catch { return out; }
+  try { entries = (await fs.list(base)).entries; } catch (e) {
+    if (!isNotFound(e)) issues.failures.push(`could not list ${base}: ${oneLine(errorText(e), 300)}`);
+    return out;
+  }
   for (const e of entries) {
     if (e.name.startsWith(".")) continue;
-    if (e.kind === "dir") await fixedFaults(fs, e.path, out, parse);
+    if (e.kind === "dir") await fixedFaults(fs, e.path, out, parse, issues);
     else if (e.kind === "file" && e.name.endsWith(".md")) {
       try {
         const r = await fs.read(e.path, 2_000_000);
-        if (r.status === "ok" && r.text) {
+        if (r.status === "too_large") issues.notes.push(`${e.path}: skipped (over 2 MB)`);
+        else if (r.status !== "ok" || r.text === null) issues.failures.push(`could not read ${e.path}: ${r.status === "binary" ? "binary content" : `status ${r.status}`}`);
+        else {
           const f = parse(r.text);
           if (f) out.push({ rel: e.path, ...f });
         }
-      } catch { /* unreadable fault is skipped */ }
+      } catch (err) {
+        // A file removed between the list and the read is gone, so it has no fault to check.
+        if (!isNotFound(err)) issues.failures.push(`could not read ${e.path}: ${oneLine(errorText(err), 300)}`);
+      }
     }
   }
   return out;
@@ -123,10 +139,10 @@ export async function regressionInputs(fs: RegressionFs, faultsRoot: string | re
 }
 
 /** Fixed faults under every root, keyed by project-relative rel (a fault under two roots is counted once). */
-async function faultsFrom(fs: RegressionFs, roots: readonly string[]): Promise<FaultReport[]> {
+async function faultsFrom(fs: RegressionFs, roots: readonly string[], issues?: ReadIssues): Promise<FaultReport[]> {
   const byRel = new Map<string, FaultReport>();
   for (const root of roots) {
-    for (const f of await fixedFaults(fs, root)) if (!byRel.has(f.rel)) byRel.set(f.rel, f);
+    for (const f of await fixedFaults(fs, root, [], parseFault, issues)) if (!byRel.has(f.rel)) byRel.set(f.rel, f);
   }
   return [...byRel.values()];
 }
@@ -145,10 +161,12 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
  * a timeout, a re-ask that threw, an unparseable judge reply) fails the sweep as `could not ...` and reopens nothing.
  */
 export async function runRegression(fs: RegressionFs, faultsRoot: string | readonly string[], deps: RegressionDeps, checksRoot?: string): Promise<RegressionResult> {
-  const faults = await faultsFrom(fs, rootsOf(faultsRoot));
-  if (checksRoot) await fixedFaults(fs, checksRoot, faults, parseCheck);
-  const failures: string[] = [];
-  const notes: string[] = [];
+  const issues: ReadIssues = { failures: [], notes: [] };
+  const faults = await faultsFrom(fs, rootsOf(faultsRoot), issues);
+  if (checksRoot) await fixedFaults(fs, checksRoot, faults, parseCheck, issues);
+  // Read problems are reported first and fail the sweep: a fault that could not be read was not checked.
+  const failures: string[] = [...issues.failures];
+  const notes: string[] = [...issues.notes];
   const stopped = (): RegressionResult => ({ passed: false, checked: faults.length, failures, notes, cancelled: true });
   let checked = 0;
   for (const f of faults) {

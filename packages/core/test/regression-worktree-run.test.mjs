@@ -18,7 +18,7 @@ function fakeCtx(runId, hostCalls, listed) {
     fs: {
       list: async (path) => {
         listed.push(path);
-        if (path !== "system/faults") throw new Error("not found");
+        if (path !== "system/faults") throw Object.assign(new Error("not found"), { code: "not_found" });
         return { entries: [{ name: "f.md", path: "system/faults/f.md", kind: "file" }] };
       },
       read: async () => ({ status: "ok", text: FAULT_TEXT }),
@@ -47,6 +47,14 @@ test("a worktree run's Regression step passes its run id to the fault verify hos
   assert.ok(listed.every((p) => !p.includes("loop-worktrees")), "no fault folder inside the worktree is read");
 });
 
+test("a Regression step that cannot list the faults folder fails and says so, not \"nothing to re-check\"", async () => {
+  const ctx = fakeCtx(null, [], []);
+  ctx.fs.list = async (path) => { throw Object.assign(new Error("permission denied"), { code: path === "system/faults" ? "permission_denied" : "not_found" }); };
+  const result = await runOneStage(ctx, stage, target, [], { reason: null, isError: false });
+  assert.equal(result.ok, false);
+  assert.equal(result.output, "could not list system/faults: permission denied");
+});
+
 test("a main-tree Regression step keeps the legacy host call with no run id", async () => {
   const hostCalls = [];
   const listed = [];
@@ -68,7 +76,7 @@ function treeFs(files, listed) {
         const seg = p.slice(prefix.length).split("/")[0];
         names.set(seg, p.slice(prefix.length).includes("/") ? "dir" : "file");
       }
-      if (names.size === 0) throw new Error("not found");
+      if (names.size === 0) throw Object.assign(new Error("not found"), { code: "not_found" });
       return { entries: [...names].map(([name, kind]) => ({ name, kind, path: `${prefix}${name}` })) };
     },
     read: async (p) => ({ status: "ok", text: files[p] }),
