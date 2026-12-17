@@ -87,3 +87,25 @@ test("a Stop during a timed-out stage reports the run as cancelled, not as timed
   assert.equal(out.cancelled, true);
   assert.equal(out.statusSummary, "run cancelled");
 });
+
+test("a Stop during an advisory last stage that fails ends the run as cancelled, not passed", async () => {
+  let cancelled = false;
+  const out = await runNativeLoop(cfg([stage("a", "A", { severity: "advisory" })]), {
+    isCancelled: () => cancelled,
+    async runStage() { cancelled = true; return { ok: false, output: "warn" }; },
+    async repair() { throw new Error("no repair"); }, log() {},
+  });
+  assert.equal(out.cancelled, true);
+  assert.equal(out.passed, false);
+});
+
+test("a Stop during a passing last stage ends the run as cancelled, not passed", async () => {
+  let cancelled = false;
+  const out = await runNativeLoop(cfg([stage("a", "A")]), {
+    isCancelled: () => cancelled,
+    async runStage() { cancelled = true; return { ok: true, output: "" }; },
+    async repair() { throw new Error("no repair"); }, log() {},
+  });
+  assert.equal(out.cancelled, true);
+  assert.equal(out.passed, false);
+});

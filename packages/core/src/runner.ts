@@ -630,6 +630,12 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       deps.log(`↻ round ${iteration} of ${maxRounds} failed (${trigger.source}); back to ${code.name}`);
       continue;
     }
+    // Stop during the last stage: an advisory failure sets no `failed`, so without this the run would end as passed and ship.
+    // cancelledOutcome() shares the `iterations` array and does not push the current round, so it is pushed first.
+    if (!failed && deps.isCancelled?.()) {
+      iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+      return cancelledOutcome();
+    }
     if (!failed) {
       iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
       return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: `passed after ${iterationsUsed} iteration${plural(iterationsUsed)}` };
