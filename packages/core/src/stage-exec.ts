@@ -15,7 +15,7 @@ import { evaluateArtifact } from "./artifact.ts";
 import { ROADMAP_CONTRACT, checkRoadmap } from "./refactor-areas.ts";
 import { TEST_PLAN_PATH, mergeTestPlan, writeTestPlan } from "./test-plan.ts";
 import { runCodeGraph, type GraphDoc } from "./codegraph.ts";
-import { FACTORY_INTAKE_SKILL, FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf } from "./factory.ts";
+import { FACTORY_INTAKE_SKILL, FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf } from "./factory.ts";
 import { changesCode, headAndTail, isBookkeeping, type FindingsEntry, type LoopbackContext } from "./loopback.ts";
 import { lintOf } from "./lint.ts";
 import { decodeWorktreeDiff } from "./ship-model.ts";
@@ -29,6 +29,7 @@ import { hasProcess, procOf, type StageIdent } from "./processes.ts";
 import { isLintFixerBlockedPath, isPytestIniPath, isTestFileName, protectedPaths, revertPlan } from "./protected.ts";
 import { REGRESSIONS_DIR, faultsRootsFor, runRegression } from "./regression.ts";
 import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } from "./runner.ts";
+import { planWithReviewFixes, planWithoutReviewFixes } from "./plan-review.ts";
 import { skillNotFoundText } from "./required-skills.ts";
 import { noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
 import { checkSkillResult, planFiles } from "./step-contract.ts";
@@ -355,6 +356,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
       return { ok: false, output: `the worktree diff could not be read for the review (${e instanceof Error ? e.message : String(e)})` };
     }
   }
+  if (s.skillId === FACTORY_REVIEW_SKILL && isFactoryLoop(target)) await clearPlanFixes(ctx);
   // The Review also weighs the findings of steps whose AI review ended unresolved (the run went on past them).
   if (s.skillId === FACTORY_REVIEW_SKILL) {
     const notes = await readRunFile(ctx, STEP_REVIEWS_FILE);
@@ -879,9 +881,31 @@ function findingsNote(entry: FindingsEntry): string {
 }
 
 /**
- * Appends one round's findings to .factory/FINDINGS.md, keeping every earlier round for the person. Never PLAN.md: every
- * later stage reads the plan, and old rounds there cost tokens and misled the reviewer ("this finding no longer
- * applies"). The code stage gets the latest round inline, so a failed write is only logged.
+ * Changes the Factory plan's review section (plan-review.ts). A run with no plan keeps none: a plan holding only findings
+ * would read as the whole task. A failed write is only logged, as for the notes.
+ */
+async function editPlan(ctx: StageExecContext, edit: (plan: string) => string, done: string): Promise<void> {
+  try {
+    const plan = await readExisting(ctx, PLAN_FILE);
+    if (plan.state === "error") throw new Error(`${PLAN_FILE} could not be read (${plan.message}); not overwriting it`);
+    if (plan.state !== "ok") return;
+    const next = edit(plan.text);
+    if (next === plan.text) return;
+    const prefix = repoPrefixFor(ctx.projectRoot, ctx.runRoot);
+    await ctx.fs.write(prefix ? `${prefix}/${PLAN_FILE}` : PLAN_FILE, next, { expected_hash: null, force: true });
+    ctx.log(done);
+  } catch (e) {
+    ctx.log(`plan not updated with the review: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** Before a review: it judges the code, not the last review's tasks, and an approval must leave none of them open. */
+const clearPlanFixes = (ctx: StageExecContext): Promise<void> => editPlan(ctx, planWithoutReviewFixes, "the last review's tasks were taken out of the plan; this review decides what is still open");
+
+/**
+ * Appends one round's findings to .factory/FINDINGS.md, keeping every earlier round for the person. The plan gets only
+ * the latest review (plan-review.ts): old rounds there cost tokens and misled the reviewer ("this finding no
+ * longer applies"). The code stage gets the latest round inline, so a failed write is only logged.
  */
 async function recordRoundFindings(ctx: StageExecContext, entry: FindingsEntry): Promise<void> {
   try {
@@ -1082,9 +1106,15 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
     halt: () => halt.reason,
     haltIsError: () => halt.isError,
     snapshotBefore: () => takeStepSnapshot(ctx),
-    reviewStep: (s, snapshot) => reviewStepOnce(ctx, loop, s, snapshot, halt),
+    reviewStep: async (s, snapshot) => {
+      if (isFactoryLoop(loop)) await clearPlanFixes(ctx);
+      return reviewStepOnce(ctx, loop, s, snapshot, halt);
+    },
     noteUnresolvedReview: (s, findings) => noteUnresolvedStep(ctx, s, findings),
-    recordFindings: (_stage, entry) => recordRoundFindings(ctx, entry),
+    recordFindings: async (_stage, entry) => {
+      await recordRoundFindings(ctx, entry);
+      if (entry.source === "review" && isFactoryLoop(loop)) await editPlan(ctx, (plan) => planWithReviewFixes(plan, entry), `plan updated with the findings of review round ${entry.round}`);
+    },
     // Factory only: its work item may be no code task at all (closing issues), and a red baseline must not be repaired.
     ...(isFactoryLoop(loop) ? {
       // Test gaps and Doc review run after Verify in the Factory template: what they write is checked again.

@@ -1599,7 +1599,7 @@ test("recordFindings fences hostile text inside one fence, heading outside", asy
   assert.equal(written.split("\n").filter((l) => l === "## Step 9").length, 1);
 });
 
-test("recordFindings appends each round to .factory/FINDINGS.md and never touches the Factory PLAN.md", async () => {
+test("recordFindings appends each round to .factory/FINDINGS.md; only a review goes into the Factory PLAN.md", async () => {
   const plan = "system/loop-worktrees/r1/.factory/PLAN.md";
   const path = "system/loop-worktrees/r1/.factory/FINDINGS.md";
   const files = { [plan]: "# Plan\n" };
@@ -1609,10 +1609,32 @@ test("recordFindings appends each round to .factory/FINDINGS.md and never touche
   const deps = createStageDeps(ctx, loopOf([s]));
   await deps.recordFindings(s, { round: 1, source: "tests", text: "boom" });
   assert.equal(files[path], note(1, "tests", "boom"));
+  assert.equal(files[plan], "# Plan\n");
   await deps.recordFindings(s, { round: 2, source: "review", text: "fix x" });
   assert.equal(files[path], note(1, "tests", "boom") + "\n" + note(2, "review", "fix x"));
-  assert.equal(files[plan], "# Plan\n");
-  assert.ok(w.writes.every(([p]) => p === path));
+  assert.match(files[plan], /^# Plan\n\n## Fixes from the review \(round 2\)\n[\s\S]*fix x/);
+  files[plan] = "# Plan\n";
+  await createStageDeps(ctx, { ...loopOf([s]), defaultKey: "regression" }).recordFindings(s, { round: 3, source: "review", text: "fix y" });
+  assert.equal(files[plan], "# Plan\n", "another loop has no Factory plan to update");
+});
+
+test("a review starts from a plan without the last review's tasks, so an approval leaves none open", async () => {
+  const plan = "system/loop-worktrees/r1/.factory/PLAN.md";
+  const review = stage({ id: "s7", name: "Review", kind: "skill", command: null, skillId: "skills/factory-review", outputPath: ".factory/REVIEW.md" });
+  for (const run of [(deps) => deps.reviewStep(skillStage(), { tree: "t" }), (deps) => deps.runStage(review, [])]) {
+    const files = { [plan]: "# Plan\n" };
+    const { host } = fakeHost({ loop_clear_factory_output: null, loop_worktree_diff: { text: "+x", truncated: false } });
+    const seen = [];
+    const core = { async request() { seen.push(files[plan]); return { reply: "ok", resultSubtype: "success", changedPaths: [], createdPaths: [] }; } };
+    const { ctx } = ctxOf({ host, core, fs: notesFs(files).fs });
+    const deps = createStageDeps(ctx, loopOf([review]));
+    await deps.recordFindings(review, { round: 1, source: "review", text: "- [high] x" });
+    assert.match(files[plan], /Fixes from the review/);
+    await run(deps);
+    assert.ok(seen.length > 0, "the reviewer ran");
+    assert.doesNotMatch(seen[0], /Fixes from the review/);
+    assert.doesNotMatch(files[plan], /Fixes from the review/);
+  }
 });
 
 test("recordFindings writes .factory/FINDINGS.md (forced) for a non-Factory loop or a Factory without a plan", async () => {

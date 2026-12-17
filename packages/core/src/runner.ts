@@ -50,7 +50,7 @@ export interface RunnerDeps {
   endAfter?(stage: LoopStage): Promise<boolean>;
   /** Execute one stage once. `prior` is every outcome so far (including earlier iterations). Throws for an unsupported kind. */
   runStage(stage: LoopStage, prior: readonly StageOutcome[], loopback?: LoopbackContext): Promise<StageRunResult>;
-  /** Persist one round's findings (.factory/FINDINGS.md) so the person can read every round. */
+  /** Persist one round's findings (.factory/FINDINGS.md) so the person can read every round; a Factory review also goes into the plan. */
   recordFindings?(stage: LoopStage, entry: FindingsEntry): Promise<void>;
   /**
    * Ask the repair agent to fix a failed stage. `attempt` is 1-based for this stage/run. `opts.review` marks a repair
@@ -615,6 +615,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (iteration >= maxRounds || noChange || (trigger.source === "review" && deps.reviewEndsRun === true)) {
         // A gate-triggered stop has no per-step review to close; recording one would add a fake "unresolved" step review.
         if (trigger.source === "review" && !trigger.fromGate) await endStepReview(code, "unresolved", groupAttempts.get(trigger.group.closerId) ?? 0, trigger.text, stoppedEarly ? "no change since the previous round" : iteration < maxRounds ? "a review does not start a fix round for this step" : "round limit reached");
+        // The last review is recorded too: the person, and a run sent back from here, start from it.
+        if (trigger.source === "review") { try { await deps.recordFindings?.(code, entry); } catch (e) { deps.log(`could not record the round's findings: ${e instanceof Error ? e.message : String(e)}`); } }
         const summary = stoppedSummary(iteration, trigger.source, stoppedEarly);
         deps.log(summary);
         return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: trigger.verify, statusSummary: summary, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: trigger.source, findings: findingsText(findings.concat(entry)), stopped: true } };

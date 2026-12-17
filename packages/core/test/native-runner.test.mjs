@@ -838,11 +838,14 @@ test("loopback: review changes loops back with the findings; one baseline across
 
 test("loopback: review changes forever stops at the limit", async () => {
   let impl = 0;
+  const recorded = [];
   const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify], { maxIterations: 2, consecutiveFailureStop: 5 }), base({
     async runStage(s) { if (s.id === "impl") impl += 1; return { ok: true, output: "" }; }, repair: noRepair,
     async reviewStep() { return { verdict: "changes", findings: `f${impl}` }; },
+    async recordFindings(_s, entry) { recorded.push(entry.text); },
   }));
   assert.equal(impl, 2);
+  assert.deepEqual(recorded, ["f1", "f2"], "the review that ended the run is recorded too");
   assert.equal(out.stoppedAtLimit, true);
   assert.equal(out.loopback.reason, "review");
   assert.equal(out.statusSummary, "Stopped after 2 rounds: review still requests changes");
