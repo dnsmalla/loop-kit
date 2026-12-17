@@ -6,7 +6,7 @@ import { clonePathsFor, linkedFolderOf, repoKeyOf, type RepoConfig } from "./kit
 import { DETECTED_STRUCTURE, DETECTED_TEST } from "./environment.ts";
 import { clampIterations, type LoopDefinition, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { hasProcess, procOf, type StageIdent } from "./processes.ts";
-import { TEST_PLAN_PATH, isCiHookPath, isPytestIniPath, isTestFileName } from "./protected.ts";
+import { LOOP_DATA_GLOBS, TEST_PLAN_PATH, isCiHookPath, isPytestIniPath, isTestFileName, matchesAnyGlob, outOfScopePaths } from "./protected.ts";
 import { STEP_REVIEW_SKILL } from "./review.ts";
 import type { LoopRunOutcome } from "./runner.ts";
 import type { LoopTemplate } from "./templates.ts";
@@ -224,8 +224,9 @@ export const REFACTOR_MOVE_SKILLS: ReadonlySet<string> = new Set(["skills/refact
 /**
  * The written paths the protected-path/scope guard judges. `.factory/` (the run's own reports) is never judged. In a
  * Factory loop the Implement stage writes tests and code by design (Verify and Review judge it), so it is exempt from
- * the test and build-config globs; CI and hook files still apply to it. Its repairs do not get that exemption
- * (`stage` is null for a repair call).
+ * the test and build-config globs. Still judged for it: CI and hook files, the loop's extra protected globs, paths out
+ * of its scope, and the Loop's own data (LOOP_DATA_GLOBS). Its repairs do not get that exemption (`stage` is null
+ * for a repair call).
  * Outside Factory, a test-writing or refactor-move stage is judged on every path except a test file it newly created
  * (`created`): an existing test or build config it edits is still a violation. Every other stage and every repair is
  * judged on all paths.
@@ -253,7 +254,10 @@ export function guardedPaths(loop: LoopDefinition, stage: Pick<LoopStage, "kind"
       return paths.filter((p) => !(created.includes(p) && isTestFileName(p)) && !kept.has(p) && !planEdit(p));
     }
     if (skill !== null && TEST_WRITING_SKILLS.has(skill)) {
-      return paths.filter((p) => p !== ".factory" && !p.startsWith(".factory/") && isCiHookPath(p));
+      // The exemption covers only the default test and build-config globs; the user's own globs, scope and the Loop's data stay judged.
+      const extra = loop.config.extraProtectedGlobs;
+      return paths.filter((p) => !(p === ".factory" || p.startsWith(".factory/"))
+        && (isCiHookPath(p) || matchesAnyGlob(p, extra) || outOfScopePaths([p], loop.scopeGlobs).length > 0 || matchesAnyGlob(p, LOOP_DATA_GLOBS)));
     }
     return paths.filter((p) => p !== ".factory" && !p.startsWith(".factory/"));
   })();

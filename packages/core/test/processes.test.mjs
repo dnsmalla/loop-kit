@@ -12,7 +12,7 @@ import { isManualOnly } from "../src/store.ts";
 import { loopRunsInWorktree } from "../src/worktree-run.ts";
 import { runsOncePerRun } from "../src/runner.ts";
 import { followsRegistry, promptRefOf } from "../src/default-stage.ts";
-import { guardedPaths } from "../src/factory.ts";
+import { FACTORY_DEFAULT_KEY, TEST_WRITING_SKILLS, guardedPaths } from "../src/factory.ts";
 import { splitRefactorPhases } from "../src/refactor-batches.ts";
 
 const specOf = (key) => DEFAULT_LOOP_SPECS.find((l) => l.defaultKey === key);
@@ -171,4 +171,15 @@ test("an unknown stored process id is ignored: the derived id wins and no reader
   const future = { id: "b", name: "Future", kind: "skill", skillId: "skills/future", enabled: true, process: "from.the.future" };
   assert.equal(isManualOnly({ config: { stages: [future] } }), false);
   assert.doesNotThrow(() => checkLoopStructure({ name: "L", config: { stages: [{ ...tests, id: "c", enabled: true }, future] } }, { testCommand: "npm test", isFactory: false }));
+});
+
+test("a Factory code-writing step is exempt from the default test globs only: the user's globs, scope and the Loop's data stay judged", () => {
+  const stage = { id: "factory/implement", name: "Implement", kind: "skill", skillId: [...TEST_WRITING_SKILLS][0] };
+  const loop = { defaultKey: FACTORY_DEFAULT_KEY, scopeGlobs: ["src/**", "package.json", "tests/**", "migrations/**", "system/**", ".github/**"], config: { extraProtectedGlobs: ["migrations/**"] } };
+  const judged = guardedPaths(loop, stage, [
+    ".factory/PLAN.md", "src/a.ts", "tests/a.test.ts", "package.json", // written by design
+    "migrations/001.sql", "docs/out-of-scope.md", "system/self-improvement/memory.md", "system/loop.json", ".github/workflows/ci.yml",
+  ]);
+  assert.deepEqual(judged, ["migrations/001.sql", "docs/out-of-scope.md", "system/self-improvement/memory.md", "system/loop.json", ".github/workflows/ci.yml"]);
+  assert.deepEqual(guardedPaths({ ...loop, scopeGlobs: [], config: { extraProtectedGlobs: [] } }, stage, ["docs/x.md", "migrations/001.sql"]), [], "no globs set: exempt as before");
 });
