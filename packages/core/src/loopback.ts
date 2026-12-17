@@ -111,6 +111,12 @@ export function noFixSummary(stageName: string, round: number): string {
   return `Stopped: ${stageName} changed no files in round ${round}, so the open findings need you`;
 }
 
+/** What the agent said about a round it could not fix, for the summary: the first paragraph of its reply, on one line. */
+export function stuckReason(reply: string): string {
+  const first = reply.trim().split(/\n\s*\n/)[0].replace(/\s+/g, " ").trim();
+  return first === "" ? "" : `. The agent said: ${first.length > 300 ? `${first.slice(0, 299)}…` : first}`;
+}
+
 /** The Verify already failed on the untouched tree, so no code step could have caused it. */
 export function baselineSummary(): string {
   return "Stopped: the tests already fail before any change";

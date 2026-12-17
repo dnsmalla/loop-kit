@@ -5,7 +5,7 @@
 import { clampIterations, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { PROCESS_BY_ID, procOf } from "./processes.ts";
 import { effectiveReviewAfter } from "./review.ts";
-import { LOOPBACK_IDENTICAL_STOP, LOOPBACK_MAX_ROUNDS, LOOPBACK_STOPPED_CODE, failureSignature, findingsText, headAndTail, groupOfCode, groupOfVerify, loopbackGroups, stoppedSummary, unchangedSummary, baselineSummary, noFixSummary, type FindingsEntry, type LoopbackContext, type LoopbackGroup, type LoopbackSummary } from "./loopback.ts";
+import { LOOPBACK_IDENTICAL_STOP, LOOPBACK_MAX_ROUNDS, LOOPBACK_STOPPED_CODE, failureSignature, findingsText, headAndTail, groupOfCode, groupOfVerify, loopbackGroups, stoppedSummary, unchangedSummary, baselineSummary, noFixSummary, stuckReason, type FindingsEntry, type LoopbackContext, type LoopbackGroup, type LoopbackSummary } from "./loopback.ts";
 import { plural } from "./kit/format.ts";
 
 /**
@@ -276,6 +276,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
   const baselineChecked = new Set<string>();
   /** Per Verify closer: whether the code step before it changed the project, as of right after that step (before Verify). */
   const groupCodeChanged = new Map<string, boolean | null>();
+  /** The reply of a fix round's only code step that wrote nothing, per group; its checks still run once (a flaky test may pass). */
+  const wroteNothing = new Map<string, string>();
   const repairs = new Map<string, number>();
   // Per stage: the protected files its last repair edited and that were reverted. The next repair is told; cleared when
   // the stage passes or a repair completes without such an edit.
@@ -497,6 +499,10 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (result.ok && runsOncePerRun(stage)) passedOnce.add(stage.id);
       if (result.ok && codeGroup && groupHead && deps.reviewStep && !reviews.closed.has(groupHead.id)) reviewDue.add(codeGroup.closerId);
       if (result.ok && codeGroup && deps.codeChanged) groupCodeChanged.set(codeGroup.closerId, await Promise.resolve().then(() => deps.codeChanged?.() ?? null).catch(() => null));
+      if (codeGroup) {
+        if (result.ok && loopbackContext && codeGroup.codeStages.length === 1 && result.changedPaths?.length === 0) wroteNothing.set(codeGroup.closerId, result.output);
+        else wroteNothing.delete(codeGroup.closerId);
+      }
       // A review round whose only code step wrote nothing cannot change the review that sent it back: re-running every
       // check would only spend a round. Stop and leave the open findings to the person. Only the round this group was sent
       // back in counts (its findings outlive that round), and only a review: a flaky test may still pass on a re-run.
@@ -605,6 +611,12 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         const summary = unchangedSummary();
         deps.log(summary);
         return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: trigger.verify, statusSummary: summary, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: "nochange", findings: findingsText(findings.concat(entry)), stopped: true } };
+      }
+      const stuck = trigger.source === "tests" ? wroteNothing.get(trigger.group.closerId) : undefined;
+      if (stuck !== undefined) {
+        const summary = `${noFixSummary(code.name, iteration)}${stuckReason(stuck)}`;
+        deps.log(summary);
+        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: trigger.verify, statusSummary: summary, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: "tests", findings: findingsText(findings.concat(entry)), stopped: true } };
       }
       const signature = failureSignature(trigger.source, trigger.text);
       unchanged = signature === loopSignature ? unchanged + 1 : 1;

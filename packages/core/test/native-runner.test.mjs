@@ -866,6 +866,22 @@ test("loopback: a review stopped by the no-change rule says so, not round limit"
   assert.equal(out.stepReviews[0].reason, "no change since the previous round");
 });
 
+test("loopback: a fix round that wrote nothing while the tests still fail stops there, with the agent's reason", async () => {
+  let impl = 0, v = 0;
+  const run = (passesOnRerun) => { impl = 0; v = 0; return runNativeLoop(cfg3([code("impl", "Implement"), verify]), base({
+    async runStage(s) {
+      if (s.id === "v") { v += 1; return { ok: passesOnRerun && v > 1, output: `fail ${"AB"[v - 1]}` }; }
+      impl += 1;
+      return { ok: true, output: "Stuck: I have no tool\nfor this.\n\nDetails.", changedPaths: impl === 1 ? ["a.ts"] : [] };
+    }, repair: noRepair,
+  })); };
+  const out = await run(false);
+  assert.equal(impl, 2, "no third round is paid");
+  assert.equal(out.stoppedAtLimit, true);
+  assert.equal(out.statusSummary, "Stopped: Implement changed no files in round 2, so the open findings need you. The agent said: Stuck: I have no tool for this.");
+  assert.equal((await run(true)).passed, true, "a flaky test still gets its re-run");
+});
+
 test("loopback: every round is recorded, the code stage is told only the latest", async () => {
   const contexts = [];
   const recorded = [];
