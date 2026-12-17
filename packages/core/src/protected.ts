@@ -28,14 +28,21 @@ export const TEST_FILE_GLOBS = [
 /** The Test loop's step plan: the one file under the protected llm-doc/loop/test/ folder that the Test Write agent edits (marks its step). */
 export const TEST_PLAN_PATH = "llm-doc/loop/test/TEST-PLAN.md";
 
-export const DEFAULT_PROTECTED_GLOBS = [
-  ...TEST_FILE_GLOBS,
-  "Makefile", "**/Makefile", "**/Package.swift", "**/package.json", "pytest.ini", "**/pytest.ini",
-  "**/pyproject.toml", "**/setup.cfg", ".githooks/**", "**/.githooks/**", "**/jest.config.js", "**/vitest.config.ts",
-  ...CI_HOOK_PROTECTED_GLOBS,
+/** The Loop's own records and learned knowledge. Exported so a Factory exemption can still judge them (see guardedPaths). */
+export const LOOP_DATA_GLOBS = [
   "**/system/faults.csv", "**/system/faults/**", "**/system/loop-runs/**", "**/system/loop/**", "**/system/loop.json",
   // Learned knowledge (memory, lessons, accepted changes): an agent must never edit what steers its own prompts.
   "**/system/self-improvement/**",
+];
+
+export const DEFAULT_PROTECTED_GLOBS = [
+  ...TEST_FILE_GLOBS,
+  "Makefile", "**/Makefile", "**/Package.swift", "**/package.json", "pytest.ini", "**/pytest.ini",
+  "**/pyproject.toml", "**/setup.cfg", ".githooks/**", "**/.githooks/**",
+  // Config files may use any extension (.js, .ts, .mts); TEST_FILE_GLOBS covers conftest.py only inside a tests/ folder.
+  "**/jest.config.*", "**/vitest.config.*", "**/playwright.config.*", "**/conftest.py",
+  ...CI_HOOK_PROTECTED_GLOBS,
+  ...LOOP_DATA_GLOBS,
 ];
 
 // Files the Ship panel calls out before the final confirm: a change to the build, the pipeline or a hook is the kind
@@ -50,17 +57,45 @@ function globMatch(glob: string, path: string): boolean {
   return globRe(glob).test(path) || globRe(glob.toLowerCase()).test(path.toLowerCase());
 }
 
+/**
+ * A user glob as a RegExp. Besides the star, double-star and question-mark forms: `{a,b}` (one level, no nesting; `{a}` alone is literal) alternates, and `[abc]`,
+ * `[a-z]`, `[!abc]` is a class that never crosses `/` (its literal text matches as well). An unclosed `{` or `[` and an invalid
+ * range stay literal.
+ */
 export function globRe(glob: string): RegExp {
+  return new RegExp(`^${globSource(glob, true)}$`);
+}
+
+/** False for a class a RegExp refuses, such as the reversed range `[z-a]`: a bad user glob must not stop the guard with a throw. */
+function isRegExp(source: string): boolean {
+  try { new RegExp(source); return true; } catch { return false; }
+}
+
+function globSource(glob: string, allowGroups: boolean): string {
   let out = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
+    const close = c === "{" || c === "[" ? glob.indexOf(c === "{" ? "}" : "]", i + (c === "[" && glob[i + 1] === "!" ? 3 : 2)) : -1;
     if (c === "*") {
       if (glob[i + 1] === "*") { i++; if (glob[i + 1] === "/") { out += "(?:.*/)?"; i++; } else out += ".*"; }
       else out += "[^/]*";
     } else if (c === "?") out += "[^/]";
-    else out += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    else if (c === "{" && allowGroups && close > i + 1 && /^[^{]*,[^{]*$/.test(glob.slice(i + 1, close))) {
+      // Alternatives take the same rules as the whole glob, minus nested groups.
+      out += `(?:${glob.slice(i + 1, close).split(",").map((alt) => globSource(alt, false)).join("|")})`;
+      i = close;
+    } else if (c === "[" && close > i + 1) {
+      // A `/` never matches a class: the lookahead keeps it out of a positive class, `^/` out of a negated one.
+      // The literal text matches too: a folder named `[id]` (a dynamic route) is common, and its glob must keep protecting it.
+      const negated = glob[i + 1] === "!";
+      const body = glob.slice(i + (negated ? 2 : 1), close).replace(/[\\\]^[]/g, "\\$&");
+      const literal = glob.slice(i, close + 1).replace(/[.+^${}()|[\]\\*?]/g, "\\$&");
+      const cls = negated ? `[^/${body}]` : `(?=[^/])[${body}]`;
+      out += isRegExp(cls) ? `(?:${cls}|${literal})` : literal;
+      i = close;
+    } else out += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
   }
-  return new RegExp(`^${out}$`);
+  return out;
 }
 
 // An untracked folder ("dir/") is protected when a protected glob lies under it, by path or by its own name.
@@ -70,6 +105,11 @@ function protectedMatch(glob: string, path: string): boolean {
   const name = dir.slice(0, -1).split("/").pop() ?? "";
   const under = glob.toLowerCase().replace(/^(\*\*\/)+/, "");
   return under.startsWith(dir) || under.startsWith(`${name}/`);
+}
+
+/** True when `path` matches one of `globs`, case-insensitively as globMatch does; a `!` exemption is not a glob and is skipped. */
+export function matchesAnyGlob(path: string, globs: readonly string[]): boolean {
+  return globs.some((glob) => glob.trim() !== "" && !glob.startsWith("!") && globMatch(glob.trim(), path));
 }
 
 export function isProtectedPath(path: string, extra: readonly string[] = []): boolean {
@@ -85,7 +125,8 @@ export function isProtectedPath(path: string, extra: readonly string[] = []): bo
 }
 
 /** The protected globs that are NOT test-file families: build and test config, CI and hooks, the Loop's records, .factory, learned knowledge. */
-export const NON_TEST_PROTECTED_GLOBS: readonly string[] = DEFAULT_PROTECTED_GLOBS.filter((glob) => !TEST_FILE_GLOBS.includes(glob));
+// conftest.py is test code too: the fixer may format the one in tests/; one outside a test folder is in no test-family glob, so it stays blocked.
+export const NON_TEST_PROTECTED_GLOBS: readonly string[] = DEFAULT_PROTECTED_GLOBS.filter((glob) => !TEST_FILE_GLOBS.includes(glob) && glob !== "**/conftest.py");
 
 /**
  * True when the deterministic lint FIXER may write `path` in its own style commit: a test file (a test-family glob) that
@@ -149,11 +190,11 @@ export function outOfScopePaths(paths: readonly string[], scopeGlobs: readonly s
 }
 
 /**
- * The Mac's `GlobMatch.matches`: a pattern with no glob character (`*`, `?`, `[`), or one ending in "/", is a directory
+ * The Mac's `GlobMatch.matches`: a pattern with no glob form (`*`, `?`, `[`, `{a,b}`), or one ending in "/", is a directory
  * prefix ("src" and "src/" both cover src/a.ts); anything else is a glob.
  */
 export function scopeMatches(path: string, pattern: string): boolean {
-  if (!/[*?[]/.test(pattern)) {
+  if (!/[*?[]|\{[^{}]*,[^{}]*\}/.test(pattern)) {
     const dir = pattern.endsWith("/") ? pattern : `${pattern}/`;
     return path === pattern || path.startsWith(dir);
   }

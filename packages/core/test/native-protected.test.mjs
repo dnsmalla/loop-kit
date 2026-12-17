@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isProtectedPath, protectedPaths, isCiHookPath, sensitiveChangedFiles } from "../src/protected.ts";
+import { isProtectedPath, protectedPaths, isCiHookPath, isLintFixerBlockedPath, scopeMatches, sensitiveChangedFiles } from "../src/protected.ts";
 
 test("protected paths cover tests, build config and Loop state", () => {
   assert.equal(isProtectedPath("Tests/A.swift"), true);
@@ -70,7 +70,54 @@ test("R2: isTestPath matches the test globs only, and the default list is built 
   assert.ok(TEST_FILE_GLOBS.every((g) => DEFAULT_PROTECTED_GLOBS.includes(g)), "the default list is built from the test globs");
 });
 
+test("glob braces and classes match; an unclosed { or [ stays a literal; a class never crosses a slash", async () => {
+  const { globRe } = await import("../src/protected.ts");
+  assert.equal(globRe("src/*.{js,ts}").test("src/a.js"), true);
+  assert.equal(globRe("src/*.{js,ts}").test("src/b.ts"), true);
+  assert.equal(globRe("src/*.{js,ts}").test("src/a.css"), false);
+  assert.equal(globRe("src/*.{js,ts}").test("src/x/a.js"), false, "* still stops at a slash");
+  assert.equal(globRe("{src,lib}/**/*.ts").test("lib/x/y.ts"), true);
+  assert.equal(globRe("[ab]*.sql").test("a1.sql"), true);
+  assert.equal(globRe("[ab]*.sql").test("c.sql"), false);
+  assert.equal(globRe("[!ab]*.sql").test("c.sql"), true);
+  assert.equal(globRe("[!ab]*.sql").test("a.sql"), false);
+  assert.equal(globRe("[a-c]x").test("bx"), true);
+  assert.equal(globRe("a[-~]b").test("a/b"), false, "a range that spans / still does not match /");
+  assert.equal(globRe("a[-~]b").test("a-b"), true);
+  assert.equal(globRe("a[!x]b").test("a/b"), false, "a negated class does not match /");
+  assert.equal(globRe("src/{a,b").test("src/{a,b"), true, "an unclosed brace is literal");
+  assert.equal(globRe("src/{a,b").test("src/a"), false);
+  assert.equal(globRe("x[ab").test("x[ab"), true, "an unclosed bracket is literal");
+  assert.equal(globRe("x[ab").test("xa"), false);
+});
+
+test("the test-config and conftest families are protected by default, whatever their extension", () => {
+  for (const p of ["jest.config.ts", "jest.config.js", "sub/vitest.config.mts", "playwright.config.ts", "conftest.py", "src/conftest.py"]) assert.equal(isProtectedPath(p), true, p);
+  assert.equal(isProtectedPath("src/config.ts"), false);
+});
+
 test("a new untracked CI folder is a CI/hook path, so even Factory Implement cannot add a pipeline", () => {
   for (const p of [".github/", "sub/.github/", ".husky/", ".github/workflows/ci.yml"]) assert.equal(isCiHookPath(p), true, p);
   for (const p of ["src/", "tests/", "docs/ci.md"]) assert.equal(isCiHookPath(p), false, p);
+});
+
+test("a class glob keeps matching a folder literally named like it, and an invalid range never throws", () => {
+  assert.deepEqual(protectedPaths(["app/[id]/page.tsx", "app/i/page.tsx", "app/x/page.tsx"], ["app/[id]/page.tsx"]), ["app/[id]/page.tsx", "app/i/page.tsx"]);
+  assert.deepEqual(protectedPaths(["db/[z-a].sql", "db/m.sql"], ["db/[z-a].sql"]), ["db/[z-a].sql"]);
+  // Valid as written, reversed once lower-cased for the case-insensitive match.
+  assert.deepEqual(protectedPaths(["db/Z.sql"], ["db/[Z-a].sql"]), ["db/Z.sql"]);
+});
+
+test("the lint fixer may still format tests/conftest.py, never one outside a test folder", () => {
+  assert.equal(isLintFixerBlockedPath("tests/conftest.py"), false);
+  assert.equal(isLintFixerBlockedPath("conftest.py"), true);
+});
+
+test("a scope folder named with braces stays a folder; a brace list is a glob", () => {
+  assert.equal(scopeMatches("app/{id}/page.tsx", "app/{id}"), true);
+  assert.equal(scopeMatches("src/a.ts", "src/*.{js,ts}"), true);
+  assert.equal(scopeMatches("lib/a/x.ts", "{src,lib}/**"), true);
+  assert.equal(scopeMatches("docs/a.md", "{src,lib}/**"), false);
+  for (const p of ["a1b2", "a1,b2", "a1,x,b2"]) assert.equal(scopeMatches(p, "{a1,b2}") , false, p);
+  assert.equal(scopeMatches("b2", "{a1,b2}"), true);
 });
