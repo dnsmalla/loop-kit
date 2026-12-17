@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Core: Stop during the last step ends the run as cancelled, also when that step is advisory; it ended as passed and shipped.
+- Core: globs in protected paths and scopes accept `{a,b}` and `[abc]`, which matched nothing before. The default
+  protected list covers every `jest.config`, `vitest.config`, `playwright.config` and `conftest.py`.
+- Core: a Factory step that writes code is judged on the loop's extra protected globs, its scope and the Loop's own data.
+- Core: Regression fails when the faults folder cannot be read; it passed with nothing checked. A missing folder is still fine.
+- Kit: an Anthropic key with `_` in its body is redacted.
 - Core: Factory reviewers (Review and step reviews) are told that no step can edit CI files, so a finding that needs
   a CI change is `[decision]` (`CI_DECISION_NOTE`); a blocking one sent Implement into a protected file and stopped the run.
 - Core: Factory steps that write code or tests can run the loop's own checks while they work (`serveChecks`,
