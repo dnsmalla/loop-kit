@@ -438,6 +438,17 @@ test("A1: a stage whose .factory output the agent did not write fails even when 
   assert.equal(deps.halt(), null, "a missing report is a stage failure, not a run halt");
 });
 
+test("a Review whose skill is missing says so by name instead of blaming the report", async () => {
+  const { host } = fakeHost({ loop_clear_factory_output: null, loop_worktree_diff: { text: "", truncated: false } });
+  const { core } = fakeCore({ reply: "", ran: false, resultSubtype: null, unresolvedSkills: ["skills/factory-review"], changedPaths: [], createdPaths: [] });
+  const { ctx } = ctxOf({ host, core });
+  const review = stage({ id: "s7", name: "Review", kind: "skill", command: null, skillId: "skills/factory-review", outputPath: ".factory/REVIEW.md" });
+  const r = await createStageDeps(ctx, loopOf([review])).runStage(review, []);
+  assert.equal(r.ok, false);
+  assert.match(r.output, /skill not found: factory-review/);
+  assert.doesNotMatch(r.output, /report was not written/);
+});
+
 test("A1: send-back Review with a stale approve report fails and never reaches the review gate", async () => {
   const { runNativeLoop } = await import("../src/runner.ts");
   const { configFor } = await import("../src/factory.ts");

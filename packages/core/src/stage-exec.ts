@@ -29,6 +29,7 @@ import { hasProcess, procOf, type StageIdent } from "./processes.ts";
 import { isLintFixerBlockedPath, isPytestIniPath, isTestFileName, protectedPaths, revertPlan } from "./protected.ts";
 import { REGRESSIONS_DIR, faultsRootsFor, runRegression } from "./regression.ts";
 import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } from "./runner.ts";
+import { skillNotFoundText } from "./required-skills.ts";
 import { noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
 import { checkSkillResult, planFiles } from "./step-contract.ts";
 import { AGENT_TRANSPORT_GRACE_MS, changedPathsNow, dirtyBefore, guardProtected, haltOn, normaliseRel, runChangesNow, stopReason, wroteReport } from "./stage-guard.ts";
@@ -445,6 +446,8 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   const stop = stopReason(g);
   if (g.result === null || stop !== null) return haltOn(ctx, halt, g.violation, stop);
   if (writesTests) await logPinnedDefects(ctx, g.writes.filter((p) => halt.createdTestsByStage?.get(s.id)?.has(p)));
+  // Before the report check: a step whose skill is missing never ran, and "no report" would hide why.
+  if (g.result.unresolvedSkills?.length) return skillResult(g.result);
   // A succeeded agent call that did not write its report is a failed stage, not a pass on the file just deleted.
   if (report && !wroteReport(g.result, report)) {
     return { ok: false, output: `the report was not written: ${report}. The stage failed instead of reading an older report.` };
@@ -570,7 +573,7 @@ export const agentCompleted = (r: AgentRunReply): boolean => agentRunSucceeded(r
 
 function skillResult(r: AgentRunReply): StageRunResult {
   const ok = agentCompleted(r);
-  const why = ok ? [] : r.unresolvedSkills?.length ? ["the skill could not be found, so it did not run"] : r.ran === false ? ["the skill did not run"] : [`the agent run did not finish (${r.resultSubtype ?? "no result"})`];
+  const why = ok ? [] : r.unresolvedSkills?.length ? [skillNotFoundText(r.unresolvedSkills)] : r.ran === false ? ["the skill did not run"] : [`the agent run did not finish (${r.resultSubtype ?? "no result"})`];
   // The files the agent wrote, .factory/ (the run's own reports) left out; absent when the core did not say.
   const wrote = Array.isArray(r.changedPaths) ? { changedPaths: [...r.changedPaths, ...(r.createdPaths ?? [])].filter((p) => p !== ".factory" && !p.startsWith(".factory/")) } : {};
   return { ok, output: [...why, r.reply ?? "(no reply)", ...(r.changedPaths?.length ? [`changed: ${r.changedPaths.join(", ")}`] : []), ...(r.unresolvedSkills?.length ? [`unresolved skills: ${r.unresolvedSkills.join(", ")}`] : [])].join("\n"), ...wrote, ...(typeof r.usage?.costUsd === "number" ? { usage: { costUsd: r.usage.costUsd } } : {}) };

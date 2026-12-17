@@ -22,6 +22,7 @@ import { isOneItemRun } from "./run-command.ts";
 import { copyStateBackIfMissed } from "./run-end.ts";
 import { finishLoopRun, type ManualShip } from "./run-finish.ts";
 import { prepareLoopRun } from "./run-start.ts";
+import { missingSkillsRefusal } from "./required-skills.ts";
 import { runStatusCode, type LoopRunOutcome, type ProgressEvent as RunProgressEvent, type RunnerDeps } from "./runner.ts";
 import { shipTarget, type WorktreeDiff } from "./ship-model.ts";
 import { createModelTracker } from "./step-model.ts";
@@ -231,6 +232,8 @@ export async function runLoopRequest(d: LoopRunDeps, c: LoopRunContext): Promise
   const oneItem = isOneItemRun(target.config.workMode, command, false);
   const refusal = startRefusal(target, { scheduled: c.request.scheduled === true, task: command });
   if (refusal) { c.refuse(refusal); return; }
+  const noSkill = await missingSkillsRefusal(d.core, target.config.stages, c.log);
+  if (noSkill) { c.refuse(noSkill); return; }
   const { projectRoot, fs } = c;
   const workRoot = await d.host<string>("loop_work_root").catch(() => null);
   const workRelative = workRoot && workRoot.startsWith(`${projectRoot}/`) ? workRoot.slice(projectRoot.length + 1) : "";

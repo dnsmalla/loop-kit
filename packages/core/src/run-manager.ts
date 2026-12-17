@@ -6,6 +6,7 @@ import type { FsApi } from "./types/fs.ts";
 import { persistEnsuredDefaults } from "./defaults-save.ts";
 import { detectProjectStructureCommand, detectProjectTestCommand, detectStructureCommand, detectTestCommand } from "./environment.ts";
 import { configFor, factoryRole, factoryVerifyProblem, isFactoryLoop, needsDecisionSummary, taskMarkdown, withDetectedStructure, withDetectedVerify, type RunMode } from "./factory.ts";
+import { missingSkillsRefusal } from "./required-skills.ts";
 import { TEMPLATE_FILE, applyTemplate, droppedMessage, formatFactoryTemplate, parseFactoryTemplate, readTemplateFile, sameLoop, templateFromLoop, templateProblemMessage, upgradeOldDefault, writeTemplateIfMissing, type FactoryTemplate } from "./factory-template.ts";
 import { appendRunRecord, iterationRecordsWithScores, type LoopRunIndexEntry } from "./history.ts";
 import { clampIterations, type LoopDefinition, type LoopEngineConfig, type LoopStage } from "./model.ts";
@@ -735,6 +736,8 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
     return null;
   }
   let config = configFor(run.live.mode, loop.config);
+  const noSkill = await missingSkillsRefusal(d.core, config.stages, log);
+  if (noSkill) { fail(run, noSkill); return null; }
   const token = await d.approve(loop.id);
   if (token === null) { fail(run, "The Factory loop's commands were not approved; the run did not start."); return null; }
   if (run.cancelled) { log("Run cancelled before it started."); return null; }

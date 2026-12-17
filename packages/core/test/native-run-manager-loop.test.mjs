@@ -539,3 +539,22 @@ test("an after-run gate does not run for a failed stage", async () => {
   assert.equal(seen, 0);
   assert.equal(world.records.length, 1);
 });
+
+test("a blocking step whose skill is missing refuses the run by name, before approval and any worktree", async () => {
+  const needed = byKey("plan").config.stages.filter((s) => s.enabled && s.kind === "skill" && s.severity !== "advisory");
+  assert.ok(needed.length > 0);
+  const library = (ids) => ({ async request(path) { return path === "/kb/agent/skill-library" ? { skills: ids.map((id) => ({ id })) } : {}; } });
+  setup({ core: library([]) });
+  start(byKey("plan"));
+  await settle();
+  assert.equal(endOf().refused, true);
+  assert.ok(endOf().notice.includes(`“${needed[0].name}” needs the skill “${needed[0].skillId.replace("skills/", "")}”`), endOf().notice);
+  assert.match(endOf().notice, /The run did not start\./);
+  assert.equal(world.approvals, 0);
+  assert.equal(world.calls.filter(([c]) => c === "loop_worktree_prepare").length, 0);
+  setup({ core: library(byKey("plan").config.stages.map((s) => s.skillId)) });
+  start(byKey("plan"));
+  await settle();
+  assert.equal(world.drivers.length, 1, "with the skills there it starts");
+  await finish(0, PASSED);
+});

@@ -2,6 +2,7 @@
 // before the step ran) and writes one verdict file under .factory/. Every failure here becomes a skipped review or a
 // skipped baseline, never a throw, so a review problem cannot take the run down. Only a write outside .factory/ halts
 // the run, as it does for any other agent stage.
+import { skillNotFoundText } from "./required-skills.ts";
 import { runCommandLines } from "./run-command.ts";
 import { guardedAgentCall, type GuardedCallOutcome } from "./agent-call.ts";
 import { agentRunBody, CI_DECISION_NOTE, isFactoryLoop, stepDiffSection } from "./factory.ts";
@@ -138,6 +139,7 @@ export async function reviewStepOnce(ctx: StageExecContext, loop: LoopDefinition
   }
   if (g.result === null) return skipped(`the review agent call failed (${g.error})`);
   const r = g.result;
+  if (r.unresolvedSkills?.length) return { ...skipped(skillNotFoundText(r.unresolvedSkills)), ...cost };
   if (!agentCompleted(r)) return { ...skipped(`the review agent run did not finish (${r.resultSubtype ?? "no result"})`), ...cost };
   if (!wroteReport(r, outputPath)) return { ...skipped(`the step reviewer wrote no verdict file (${outputPath} not reported)`), ...cost };
   const text = await readRunFile(ctx, outputPath);
