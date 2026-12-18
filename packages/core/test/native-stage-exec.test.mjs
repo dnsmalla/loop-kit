@@ -1937,6 +1937,45 @@ test("in-step checks: Implement gets a check channel; an ask runs the approved V
   assert.ok(log.some((l) => /Implement ran the checks: failed/.test(l)));
 });
 
+test("in-step checks: the Structure verify step runs before Verify; an undetected one and other custom shell steps do not", async () => {
+  const { factoryCheckStages } = await import("../src/factory.ts");
+  const structure = stage({ id: "custom/structure-verify-1", name: "Structure verify", command: "npm run lint" });
+  const verify = stage({ id: "v", name: "Verify", command: "make test" });
+  const other = stage({ id: "custom/deploy-2", name: "Deploy", command: "make deploy" });
+  const ids = (stages) => factoryCheckStages({ stages }).map((s) => s.id);
+  assert.deepEqual(ids([structure, verify, other]), ["custom/structure-verify-1", "v"]);
+  assert.deepEqual(ids([{ ...structure, command: "<detected-structure-command>" }, verify]), ["v"]);
+  assert.deepEqual(ids([{ ...structure, enabled: false }, verify]), ["v"]);
+  assert.deepEqual(ids([{ ...structure, severity: "advisory" }, verify]), ["v"]);
+
+  const shell = [];
+  const { host } = fakeHost({ loop_run_stage: (args) => { shell.push(args.stageId); return { exitCode: 0, stdout: "ok", stderr: "", timedOut: false }; } });
+  let answered;
+  const resultIn = new Promise((r) => { answered = r; });
+  let asks = 0;
+  const posted = [];
+  const core = {
+    async request(path, opts) {
+      posted.push([path, opts.body]);
+      if (path === "/kb/loop/checks/next") {
+        asks += 1;
+        if (asks === 1) return { check: { id: "ask-1" } };
+        return await new Promise((_r, reject) => opts.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+      }
+      if (path === "/kb/loop/checks/result") { answered(opts.body); return { ok: true }; }
+      if (path === "/kb/loop/agent-run") { await resultIn; return { reply: "done", resultSubtype: "success", changedPaths: ["a.sh"], createdPaths: [] }; }
+      return {};
+    },
+  };
+  const { ctx } = ctxOf({ host, core });
+  const impl = stage({ id: "i", name: "Implement", kind: "skill", command: null, skillId: "skills/test-driven-development" });
+  await createStageDeps(ctx, loopOf([impl, structure, verify, other])).runStage(impl, []);
+  assert.equal((await resultIn).ok, true);
+  assert.deepEqual(shell, ["custom/structure-verify-1", "v"]);
+  const run = posted.find(([p]) => p === "/kb/loop/agent-run")[1];
+  assert.match(run.message, /Run the checks \(`npm run lint && make test`\)/);
+});
+
 test("in-step checks: a plan step gets no channel, and an older core ends the service after one refusal", async () => {
   const { core, calls } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: [], createdPaths: [] });
   const { ctx } = ctxOf({ core });

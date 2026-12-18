@@ -388,6 +388,24 @@ export function findingsSection(text: string): string {
   ].join("\n");
 }
 
+const STRUCTURE_STEP_ID = /^custom\/structure-verify(?:-\d+)?$/;
+
+/**
+ * The steps a code-writing step's run-checks tool runs, in loop order: the enabled Verify steps and the enabled
+ * Structure verify step once it has a real command. Without Structure verify the agent never saw a lint or type
+ * error, so the step failed after every first Implement and cost a second Implement round. Other custom shell steps
+ * stay out: a person may have added one that does more than check.
+ */
+export function factoryCheckStages(config: Pick<LoopEngineConfig, "stages"> | undefined): LoopStage[] {
+  return (config?.stages ?? []).filter((s) => {
+    if (!s.enabled || s.kind !== "shellCommand") return false;
+    if (factoryRole(s) === "verify") return verifyCommandOf({ stages: [s] }) !== null;
+    const command = s.command?.trim() ?? "";
+    return STRUCTURE_STEP_ID.test(s.id ?? "") && s.severity !== "advisory"
+      && command !== "" && command !== DETECTED_STRUCTURE && command !== "auto";
+  });
+}
+
 /** The commands the loop's enabled Verify steps run, joined with " && "; null when none is set yet. */
 export function verifyCommandOf(config: Pick<LoopEngineConfig, "stages"> | undefined): string | null {
   const commands = (config?.stages ?? []).flatMap((s) => {

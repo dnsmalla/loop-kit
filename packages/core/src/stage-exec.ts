@@ -15,7 +15,7 @@ import { evaluateArtifact } from "./artifact.ts";
 import { ROADMAP_CONTRACT, checkRoadmap } from "./refactor-areas.ts";
 import { TEST_PLAN_PATH, mergeTestPlan, writeTestPlan } from "./test-plan.ts";
 import { runCodeGraph, type GraphDoc } from "./codegraph.ts";
-import { FACTORY_INTAKE_SKILL, FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf } from "./factory.ts";
+import { FACTORY_INTAKE_SKILL, FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf } from "./factory.ts";
 import { changesCode, headAndTail, isBookkeeping, type FindingsEntry, type LoopbackContext } from "./loopback.ts";
 import { lintOf } from "./lint.ts";
 import { decodeWorktreeDiff } from "./ship-model.ts";
@@ -331,9 +331,10 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   if (target.acceptanceCriteria) parts.push(`Acceptance criteria: ${target.acceptanceCriteria}`);
   parts.push(...runCommandLines(ctx.runCommand));
   // API 181: a Factory step that writes code or tests may run the loop's own checks itself while it works.
-  const verifyStages = isFactoryLoop(target) ? (target.config?.stages ?? []).filter((v) => v.enabled && factoryRole(v) === "verify" && verifyCommandOf({ stages: [v] }) !== null) : [];
+  const verifyStages = isFactoryLoop(target) ? factoryCheckStages(target.config) : [];
   const checkChannel = verifyStages.length > 0 && TEST_WRITING_SKILLS.has(s.skillId) ? newCheckChannel() : null;
-  if (isFactoryLoop(target)) parts.push(...factoryStageNotes(factoryRole(s), verifyCommandOf(target.config), checkChannel !== null));
+  const checkCommands = checkChannel ? verifyStages.map((v) => v.command?.trim() ?? "").filter(Boolean).join(" && ") : null;
+  if (isFactoryLoop(target)) parts.push(...factoryStageNotes(factoryRole(s), checkCommands || verifyCommandOf(target.config), checkChannel !== null));
   // The first Implement step after a baseline lint the auto-fix could not clear: the lint findings come first, once.
   if (halt.lintLeft && factoryRole(s) === "implement") {
     parts.push(lintLeftSection(halt.lintLeft));
