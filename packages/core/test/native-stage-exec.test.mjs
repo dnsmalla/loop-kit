@@ -2060,3 +2060,35 @@ test("no-change: a worktree that already holds code changes (Resume, Run again) 
   assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: [], worktreeChanges: [".factory/PLAN.md"] }), "Already fixed in `a.sh:3`.");
   assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: [], worktreeChanges: null }), null, "unknown changes: not accepted");
 });
+
+const gapsStep = () => stage({ id: "custom/test-gaps-2", name: "Test gaps", kind: "skill", command: null, skillId: "skills/test-gap-writer", severity: "advisory" });
+const docsStep = () => stage({ id: "custom/doc-review-3", name: "Doc review", kind: "skill", command: null, skillId: "skills/doc-writer", severity: "advisory" });
+
+async function skipRun({ implChangedPaths, runChanges, target, human = true }) {
+  const { core } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: implChangedPaths, createdPaths: [] });
+  const { host } = fakeHost({ loop_changed_paths: (args) => (args?.sinceBase ? runChanges : []) });
+  const { ctx } = ctxOf({ core, host });
+  const impl = stage({ id: "i", name: "Implement", kind: "skill", command: null, skillId: "skills/test-driven-development" });
+  const loop = loopOf([impl, gapsStep(), docsStep()]);
+  if (human) loop.config.reviewMode = "human";
+  const deps = createStageDeps(ctx, loop);
+  await deps.runStage(impl, []);
+  return deps.skipStage ? await deps.skipStage(target(loop)) : null;
+}
+
+test("no-change: Human mode skips Test gaps when Implement already added a test file", async () => {
+  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh", "tests/a.test.sh"], runChanges: [], target: (l) => l.config.stages[1] }), "Implement already added tests");
+  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh"], runChanges: [], target: (l) => l.config.stages[1] }), null);
+});
+
+test("no-change: Human mode skips Doc review when every changed file is a test file", async () => {
+  assert.equal(await skipRun({ implChangedPaths: ["tests/a.test.sh"], runChanges: ["tests/a.test.sh"], target: (l) => l.config.stages[2] }), "only tests changed");
+  assert.equal(await skipRun({ implChangedPaths: [], runChanges: ["src/a.sh", "tests/a.test.sh"], target: (l) => l.config.stages[2] }), null);
+  assert.equal(await skipRun({ implChangedPaths: [], runChanges: null, target: (l) => l.config.stages[2] }), null, "unknown changes do not skip");
+  assert.equal(await skipRun({ implChangedPaths: [], runChanges: [], target: (l) => l.config.stages[2] }), null, "no changes at all do not skip");
+});
+
+test("no-change: Auto mode never skips Test gaps or Doc review", async () => {
+  assert.equal(await skipRun({ implChangedPaths: ["tests/a.test.sh"], runChanges: ["tests/a.test.sh"], target: (l) => l.config.stages[1], human: false }), null);
+  assert.equal(await skipRun({ implChangedPaths: ["tests/a.test.sh"], runChanges: ["tests/a.test.sh"], target: (l) => l.config.stages[2], human: false }), null);
+});

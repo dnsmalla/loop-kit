@@ -27,7 +27,7 @@ import { graphDigest, rulesDigest } from "./graph-digest.ts";
 import { INPUT_PATH_SKILLS, pathInside } from "./input-path.ts";
 import type { LoopDefinition, LoopStage } from "./model.ts";
 import { hasProcess, procOf, type StageIdent } from "./processes.ts";
-import { isLintFixerBlockedPath, isPytestIniPath, isTestFileName, protectedPaths, revertPlan } from "./protected.ts";
+import { isLintFixerBlockedPath, isPytestIniPath, isTestFileName, isTestPath, protectedPaths, revertPlan } from "./protected.ts";
 import { REGRESSIONS_DIR, faultsRootsFor, runRegression } from "./regression.ts";
 import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } from "./runner.ts";
 import { hasReviewFixes, reviewFixOrder, planWithReviewFixes, planWithoutReviewFixes, reviewTasks } from "./plan-review.ts";
@@ -36,7 +36,7 @@ import { noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } fro
 import { checkSkillResult, planFiles } from "./step-contract.ts";
 import { AGENT_TRANSPORT_GRACE_MS, changedPathsNow, dirtyBefore, guardProtected, haltOn, normaliseRel, runChangesNow, stopReason, wroteReport } from "./stage-guard.ts";
 import { buildTestMap, cdArg, detectTestStructure, ledgerDiff, parseTestResults, readLedger, writeLedger, writeTestMap, writeTestStructure, type TestStructure } from "./testmap.ts";
-import { STEP_REVIEWS_FILE } from "./review.ts";
+import { reviewModeOf, STEP_REVIEWS_FILE } from "./review.ts";
 import { scanTestPrune, writeTestPrune } from "./testprune.ts";
 import { changedPathArgs, repoPrefixFor, stageHostArgs } from "./worktree-run.ts";
 
@@ -100,6 +100,8 @@ export interface HaltState {
   createdTestsByStage?: Map<string, Set<string>>;
   /** Factory only: Plan's finding when it answered no-change (the run then ends as "nothing to do"). */
   noChange?: string;
+  /** Factory only: the last passed Implement step's changed paths, for Human mode's Test gaps skip rule. */
+  implementChanged?: string[];
 }
 
 type ShellRun = { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; cancelled?: boolean };
@@ -1091,7 +1093,7 @@ async function changedSinceTree(ctx: StageExecContext, tree: string): Promise<st
 }
 
 /** The runner deps that execute stages for one run. Each call has its own halt state. */
-export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pick<RunnerDeps, "runStage" | "repair" | "halt" | "haltIsError" | "noChange" | "snapshotBefore" | "reviewStep" | "noteUnresolvedReview" | "codeChanged" | "baselineCheck" | "gateLoopback" | "reverifyAfterWrites"> & { recordFindings(stage: LoopStage, entry: FindingsEntry): Promise<void>; /** The lint line(s) for the run card; empty when no lint was involved. */ lintSummary?(): string } {
+export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pick<RunnerDeps, "runStage" | "repair" | "halt" | "haltIsError" | "noChange" | "skipStage" | "snapshotBefore" | "reviewStep" | "noteUnresolvedReview" | "codeChanged" | "baselineCheck" | "gateLoopback" | "reverifyAfterWrites"> & { recordFindings(stage: LoopStage, entry: FindingsEntry): Promise<void>; /** The lint line(s) for the run card; empty when no lint was involved. */ lintSummary?(): string } {
   const halt: HaltState = { reason: null, isError: false };
   return {
     async runStage(s, prior, loopback) {
@@ -1113,10 +1115,23 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
         const finding = parseNoChange(await readRunFile(ctx, PLAN_FILE) ?? "");
         if (finding && changesCode(await runChangesNow(ctx)) === false) halt.noChange = finding;
       }
+      if (r.ok && factoryRole(s) === "implement") halt.implementChanged = r.changedPaths ?? [];
       return r;
     },
     repair: (s, output, attempt, opts) => repairStage(ctx, s, output, attempt, loop, halt, opts),
     noChange: () => halt.noChange ?? null,
+    // Human mode: the person reviews the MR, so Factory's own rules skip a step the run's changes make redundant.
+    skipStage: async (s) => {
+      if (!isFactoryLoop(loop) || reviewModeOf(loop.config) !== "human") return null;
+      if (s.skillId === "skills/test-gap-writer") {
+        return (halt.implementChanged ?? []).some(isTestPath) ? "Implement already added tests" : null;
+      }
+      if (s.skillId === "skills/doc-writer") {
+        const changes = await runChangesNow(ctx);
+        return changes && changes.length > 0 && changes.every(isTestPath) ? "only tests changed" : null;
+      }
+      return null;
+    },
     halt: () => halt.reason,
     haltIsError: () => halt.isError,
     snapshotBefore: () => takeStepSnapshot(ctx),

@@ -1400,3 +1400,33 @@ test("human mode: a code step with reviewAfter false gets no AI step review, als
   assert.equal(out.passed, true);
   assert.equal(reviews, 0);
 });
+
+test("skip: a stage skipStage gives a reason for is not run, is logged, and reported as skipped", async () => {
+  const calls = [];
+  const lines = [];
+  const events = [];
+  const gaps = stage("gaps", "Test gaps", { kind: "skill", severity: "advisory" });
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, gaps]), base({
+    async runStage(s) { calls.push(s.id); return { ok: true, output: "", changedPaths: ["a"] }; },
+    repair: noRepair, log: (l) => lines.push(l), onProgress: (e) => events.push(e),
+    skipStage: async (s) => (s.id === "gaps" ? "Implement already added tests" : null),
+  }));
+  assert.equal(out.passed, true);
+  assert.deepEqual(calls, ["impl", "v"]);
+  assert.ok(lines.includes("↷ Test gaps: skipped, Implement already added tests"));
+  assert.ok(events.some((e) => e.type === "stage-skipped" && e.stage.id === "gaps"));
+});
+
+test("skip: a skipped advisory step between a writer and Review still leaves the owed checks to run", async () => {
+  const calls = [];
+  const gaps = stage("gaps", "Test gaps", { kind: "skill", severity: "advisory" });
+  const docs = stage("docs", "Doc review", { kind: "skill", severity: "advisory" });
+  const review = stage("rev", "Review", { kind: "skill" });
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, gaps, docs, review]), base({
+    async runStage(s) { calls.push(s.id); return { ok: true, output: "", changedPaths: s.id === "rev" ? [] : ["a"] }; },
+    repair: noRepair, reverifyAfterWrites: true,
+    skipStage: async (s) => (s.id === "docs" ? "only tests changed" : null),
+  }));
+  assert.equal(out.passed, true);
+  assert.deepEqual(calls, ["impl", "v", "gaps", "v", "rev"]);
+});

@@ -77,6 +77,8 @@ export interface RunnerDeps {
   haltIsError?(): boolean;
   /** Factory: the finding when the stage that just passed (Plan) answered no-change; the run then ends. Null otherwise. */
   noChange?(): string | null;
+  /** A reason this stage is redundant and should not run (Human mode), or null to run it as usual. */
+  skipStage?(stage: LoopStage): Promise<string | null>;
   /**
    * Holds at a stage boundary while the user has paused the run. Resolves "ok" when resumed (or cancelled, which the
    * next check reports) and "timedOut" when the pause outlasted `timeoutSeconds` (0 = no limit) without a resume.
@@ -453,6 +455,13 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     for (const stage of stages) {
       if (runsOncePerRun(stage) && passedOnce.has(stage.id)) {
         deps.log(`↷ ${stage.name}: passed earlier in this run`);
+        deps.onProgress?.({ type: "stage-skipped", stage, index: stages.indexOf(stage) + 1, count: stages.length, iteration });
+        continue;
+      }
+      // Human mode: Factory's own rules may find this step redundant (e.g. Implement already wrote tests).
+      const skipReason = deps.skipStage ? await deps.skipStage(stage) : null;
+      if (skipReason) {
+        deps.log(`↷ ${stage.name}: skipped, ${skipReason}`);
         deps.onProgress?.({ type: "stage-skipped", stage, index: stages.indexOf(stage) + 1, count: stages.length, iteration });
         continue;
       }
