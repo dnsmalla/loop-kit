@@ -173,3 +173,11 @@ test("no-change: the issue gets one comment — no run summary for a no-change r
   assert.equal(postsRunSummary({ statusCode: "success", noChange: true }), true, "Implement changed nothing: the summary says so");
   assert.equal(postsRunSummary({ statusCode: "failed" }), true);
 });
+
+test("no-change: a finding cut at 4000 characters never ends in a lone surrogate", async () => {
+  const { parseNoChange } = await noChange();
+  const text = `## What I found\n\n${"a".repeat(3999)}😀 more\n\nVerdict: no-change`;
+  const finding = parseNoChange(text);
+  assert.equal(finding, `${"a".repeat(3999)}😀`);
+  assert.doesNotThrow(() => encodeURIComponent(finding));
+});

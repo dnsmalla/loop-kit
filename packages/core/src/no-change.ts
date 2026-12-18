@@ -76,7 +76,12 @@ export function parseNoChange(plan: string): string | null {
     if (h && h[1]!.length <= level) { end = i; break; }
   }
   const finding = lines.slice(head + 1, end).join("\n").trim();
-  return finding ? finding.slice(0, MAX_FINDING) : NO_DETAILS;
+  return finding ? cutCodePoints(finding, MAX_FINDING) : NO_DETAILS;
+}
+
+/** The first `max` code points: a UTF-16 cut can leave a lone surrogate, and the host refuses such a comment. */
+export function cutCodePoints(text: string, max: number): string {
+  return Array.from(text).slice(0, max).join("");
 }
 
 /** The issue comment for a no-change run: a fixed header, then the finding in a text fence. */

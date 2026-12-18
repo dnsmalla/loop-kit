@@ -2,7 +2,7 @@
 // enabled stages from the top, except a runOnce stage that already passed in this run; an advisory failure is recorded but does not gate; a blocking failure may be repaired
 // up to maxRepairsPerStage; the run ends at a repair budget, the consecutive non-improving stop, or maxIterations.
 // A stage that runs once per run (runsOncePerRun) is skipped in later iterations once it has passed.
-import { NO_CHANGE_STATUS } from "./no-change.ts";
+import { NO_CHANGE_STATUS, cutCodePoints } from "./no-change.ts";
 import { clampIterations, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { PROCESS_BY_ID, procOf } from "./processes.ts";
 import { effectiveReviewAfter } from "./review.ts";
@@ -534,7 +534,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       const finding = result.ok ? deps.planNoChange?.() ?? null : null;
       if (finding) {
         iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
-        const first = finding.split(/\r?\n/, 1)[0]!.slice(0, 120);
+        const first = cutCodePoints(finding.split(/\r?\n/, 1)[0]!, 120);
         return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: `nothing to do: ${first}`, planNoChange: finding };
       }
       if (result.timedOut && stage.severity === "blocking") {

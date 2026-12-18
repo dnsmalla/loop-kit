@@ -109,3 +109,13 @@ test("a Stop during a passing last stage ends the run as cancelled, not passed",
   assert.equal(out.cancelled, true);
   assert.equal(out.passed, false);
 });
+
+test("the nothing-to-do summary cuts its first line at 120 characters without splitting an emoji", async () => {
+  const finding = `${"a".repeat(119)}😀\nmore`;
+  const out = await runNativeLoop(cfg([stage("a", "A")]), {
+    async runStage() { return { ok: true, output: "" }; }, planNoChange: () => finding,
+    async repair() { throw new Error("no repair"); }, log() {},
+  });
+  assert.equal(out.statusSummary, `nothing to do: ${"a".repeat(119)}😀`);
+  assert.doesNotThrow(() => encodeURIComponent(out.statusSummary));
+});
