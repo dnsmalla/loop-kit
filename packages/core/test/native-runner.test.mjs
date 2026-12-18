@@ -1492,3 +1492,21 @@ test("re-verify: a Stop pressed while a later writer ran ends the round as stopp
   assert.equal(out.cancelled, true);
   assert.equal(out.passed, false);
 });
+
+test("re-verify: a Stop at the end of a round with a failing check keeps that round in the run's history", async () => {
+  let stopped = false;
+  let v = 0;
+  const gaps = stage("gaps", "Test gaps", { kind: "skill", severity: "advisory" });
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, gaps]), base({
+    async runStage(s) {
+      if (s.id === "v") { v += 1; return { ok: v === 1, output: "verify" }; }
+      if (s.id === "gaps") stopped = true;
+      return { ok: true, output: "", changedPaths: ["a"] };
+    },
+    repair: noRepair, reverifyAfterWrites: true,
+    isCancelled: () => stopped && v >= 2,
+  }));
+  assert.equal(out.cancelled, true);
+  assert.equal(out.iterations.length, 1, "the round that ran is recorded");
+  assert.deepEqual(out.iterations[0].stages.map((o) => o.stage.id), ["impl", "v", "gaps", "v"]);
+});

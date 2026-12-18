@@ -649,7 +649,11 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (haltAfterStage) return haltAfterStage;
     }
     if (owed && !trigger && !failed) trigger = await payOwedChecks();
-    if (deps.isCancelled?.()) return cancelledOutcome();
+    if (deps.isCancelled?.()) {
+      // Recorded first, like every other way out of a round, so the run's history keeps the steps that ran.
+      iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+      return cancelledOutcome();
+    }
     if (trigger) {
       iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
       const haltAfterRound = haltedOutcome();

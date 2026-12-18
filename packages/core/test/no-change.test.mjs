@@ -146,3 +146,9 @@ test("no-change: the What I found heading is found at ## or ###, in any case, wi
   }
   assert.equal(parseNoChange("### What I found\n\nA\n\n### Notes\n\nB\n\nVerdict: no-change"), "A", "the next heading ends it");
 });
+
+test("no-change: ### sub-headings inside a ## What I found section stay part of the finding", async () => {
+  const { parseNoChange } = await noChange();
+  const plan = "## What I found\n\n### Evidence\n\nfont.css:3 already sets it.\n\n## Notes\n\nx\n\nVerdict: no-change";
+  assert.equal(parseNoChange(plan), "### Evidence\n\nfont.css:3 already sets it.");
+});

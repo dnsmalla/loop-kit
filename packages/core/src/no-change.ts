@@ -44,9 +44,12 @@ export function parseNoChange(plan: string): string | null {
   // The model may write the heading at ## or ###, in any case, with a colon: all mean the same section.
   const head = lines.findIndex((l) => /^#{2,3}\s+what i found\s*:?\s*$/i.test(l.trim()));
   if (head < 0 || head > last) return NO_DETAILS;
+  // The section ends at the next heading of the same level or higher: a ### sub-heading under ## stays in the finding.
+  const level = /^#+/.exec(lines[head]!.trim())![0].length;
   let end = last;
   for (let i = head + 1; i < last; i++) {
-    if (/^#{2,3}\s/.test(lines[i]!)) { end = i; break; }
+    const h = /^(#{1,6})\s/.exec(lines[i]!);
+    if (h && h[1]!.length <= level) { end = i; break; }
   }
   const finding = lines.slice(head + 1, end).join("\n").trim();
   return finding ? finding.slice(0, MAX_FINDING) : NO_DETAILS;
