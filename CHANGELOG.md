@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- Core: a Factory run whose first Implement changed no code no longer ends at Verify as passed ("No change needed"). It
+  goes on to Review; Test gaps and Doc review are skipped while the run has changed no code.
+- Core: Plan's "Steps needed" answers are read only from the last `## Steps needed` section; a matching line anywhere
+  in PLAN.md, such as quoted issue text, decided before.
+- Core: a Stop after Plan's no-change finding ends the run as cancelled; the issue was commented on and closed.
+- Core: `matchesAnyGlob` honours `!` exemptions as `isProtectedPath` does; an exempted path was flagged for Factory
+  test-writing steps.
+- Core: `closeNoChangeIssue` takes `{ commented }`, so a retried close does not post the finding again.
+- Core: text for an issue comment, title or body is cut by code point; a cut inside an emoji made the host refuse it.
 - Core: Stop during the last step ends the run as cancelled, also when that step is advisory; it ended as passed and shipped.
 - Core: globs in protected paths and scopes accept `{a,b}` and `[abc]`, which matched nothing before. The default
   protected list covers every `jest.config`, `vitest.config`, `playwright.config` and `conftest.py`.
