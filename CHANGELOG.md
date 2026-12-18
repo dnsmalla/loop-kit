@@ -2,8 +2,9 @@
 
 ## [Unreleased]
 
-- Core: a timed-out or cut-off agent call keeps the spend the core reported on its 504. The stage, repair and step-review
-  results merge that usage, so the run's cost, ceiling and issue summary no longer omit the failed call.
+- Core: a timed-out or cut-off agent call keeps the spend the core reported on its 504. The stage, repair (including an
+  undone protected write) and step-review results merge that usage, so the run's cost, ceiling and issue summary no longer
+  omit the failed call.
 - Core: the run log prints each stage's `$ <name>` line before the stage runs, so a long agent step is visible while it
   is still in progress.
 - Core: a Factory run whose first Implement changed no code no longer ends at Verify as passed ("No change needed"). It

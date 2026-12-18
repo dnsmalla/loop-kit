@@ -339,6 +339,17 @@ test("a repair that edits a protected file outside a Factory loop is undone, cou
   assert.match(coreCalls[1][1].body.message, new RegExp(`Your last attempt edited a protected file \\(${TEST_PATH.replace(/[./]/g, "\\$&")}\\); the change was undone\\. Fix the source code instead\\.`));
 });
 
+test("an undone repair still books the spend the core reported", async () => {
+  const { host } = fakeHost();
+  const { core } = fakeCore({ ...protectedEditReply(TEST_PATH), usage: { costUsd: 0.21 } });
+  const { ctx } = ctxOf({ host, core });
+  const s = stage();
+  const r = await createStageDeps(ctx, regressionLoopOf(s)).repair(s, "1 failing", 1);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.undoneWrites, [TEST_PATH]);
+  assert.deepEqual(r.usage, { costUsd: 0.21 });
+});
+
 test("every repair message says protected files are read-only and that a wrong test is reported, not edited", async () => {
   const { core, calls } = fakeCore({ reply: "fixed", resultSubtype: "success", changedPaths: ["src/a.ts"], createdPaths: [] });
   const { ctx } = ctxOf({ core });

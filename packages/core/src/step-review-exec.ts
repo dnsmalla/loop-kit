@@ -25,7 +25,7 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 /** The reviewer's spend as a result field, or nothing when the core reported none. */
 const costOf = (r: { usage?: { costUsd?: number } } | null, reported?: { costUsd?: number }): { usage?: { costUsd: number } } => {
   const cost = r?.usage?.costUsd ?? reported?.costUsd;
-  return typeof cost === "number" ? { usage: { costUsd: cost } } : {};
+  return typeof cost === "number" && Number.isFinite(cost) ? { usage: { costUsd: cost } } : {};
 };
 
 /** A root-relative file's text, or null when it is missing, unreadable or not text. */

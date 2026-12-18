@@ -55,7 +55,7 @@ export type AgentRunReply = AgentWrites & { reply?: string; ran?: boolean; unres
 /** The cost to book for an agent call, whether it answered or only the core reported what it spent on the failure. */
 function costOfAgentCall(result: AgentRunReply | null, reported?: { costUsd?: number }): { usage?: { costUsd: number } } {
   const cost = result?.usage?.costUsd ?? reported?.costUsd;
-  return typeof cost === "number" ? { usage: { costUsd: cost } } : {};
+  return typeof cost === "number" && Number.isFinite(cost) ? { usage: { costUsd: cost } } : {};
 }
 
 
@@ -591,7 +591,7 @@ function skillResult(r: AgentRunReply): StageRunResult {
   const why = ok ? [] : r.unresolvedSkills?.length ? [skillNotFoundText(r.unresolvedSkills)] : r.ran === false ? ["the skill did not run"] : [`the agent run did not finish (${r.resultSubtype ?? "no result"})`];
   // The files the agent wrote, .factory/ (the run's own reports) left out; absent when the core did not say.
   const wrote = Array.isArray(r.changedPaths) ? { changedPaths: [...r.changedPaths, ...(r.createdPaths ?? [])].filter((p) => p !== ".factory" && !p.startsWith(".factory/")) } : {};
-  return { ok, output: [...why, r.reply ?? "(no reply)", ...(r.changedPaths?.length ? [`changed: ${r.changedPaths.join(", ")}`] : []), ...(r.unresolvedSkills?.length ? [`unresolved skills: ${r.unresolvedSkills.join(", ")}`] : [])].join("\n"), ...wrote, ...(typeof r.usage?.costUsd === "number" ? { usage: { costUsd: r.usage.costUsd } } : {}) };
+  return { ok, output: [...why, r.reply ?? "(no reply)", ...(r.changedPaths?.length ? [`changed: ${r.changedPaths.join(", ")}`] : []), ...(r.unresolvedSkills?.length ? [`unresolved skills: ${r.unresolvedSkills.join(", ")}`] : [])].join("\n"), ...wrote, ...costOfAgentCall(r) };
 }
 
 /** The stage whose output the ledger records: a test-command step (not the Refactoring baseline, which is its own process) and not a pre-check copy. */
@@ -865,7 +865,7 @@ async function repairStage(ctx: StageExecContext, s: LoopStage, output: string, 
   for (const line of [`↻ repair ${s.name}`, r.reply ?? (g.error !== null ? `(agent call failed: ${g.error})` : "(no reply)"), ...(g.writes.length ? [`changed: ${g.writes.join(", ")}`] : []), ""]) ctx.log(line);
   if (undo.paths !== null && g.error === null && g.result !== null) {
     ctx.log(`protected file(s) undone: ${undo.paths.join(", ")}; the repair counts as failed and the next attempt is told`);
-    return { ok: false, output: g.violation ?? "", undoneWrites: undo.paths };
+    return { ok: false, output: g.violation ?? "", undoneWrites: undo.paths, ...costOfAgentCall(g.result, g.usage) };
   }
   const stop = stopReason(g);
   if (g.result === null || stop !== null) return { ...haltOn(ctx, halt, g.violation, stop), ...costOfAgentCall(g.result, g.usage) };
