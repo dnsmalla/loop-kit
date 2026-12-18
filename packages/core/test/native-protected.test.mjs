@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isProtectedPath, protectedPaths, isCiHookPath, isLintFixerBlockedPath, scopeMatches, sensitiveChangedFiles } from "../src/protected.ts";
+import { isProtectedPath, matchesAnyGlob, protectedPaths, isCiHookPath, isLintFixerBlockedPath, scopeMatches, sensitiveChangedFiles } from "../src/protected.ts";
 
 test("protected paths cover tests, build config and Loop state", () => {
   assert.equal(isProtectedPath("Tests/A.swift"), true);
@@ -120,4 +120,11 @@ test("a scope folder named with braces stays a folder; a brace list is a glob", 
   assert.equal(scopeMatches("docs/a.md", "{src,lib}/**"), false);
   for (const p of ["a1b2", "a1,b2", "a1,x,b2"]) assert.equal(scopeMatches(p, "{a1,b2}") , false, p);
   assert.equal(scopeMatches("b2", "{a1,b2}"), true);
+});
+
+test("matchesAnyGlob honours a ! exemption the same way isProtectedPath does", () => {
+  const globs = ["src/**", "!src/gen/**"];
+  assert.equal(matchesAnyGlob("src/gen/a.ts", globs), false, "exempted");
+  assert.equal(matchesAnyGlob("src/a.ts", globs), true);
+  assert.equal(isProtectedPath("src/gen/a.ts", globs), false);
 });

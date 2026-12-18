@@ -107,21 +107,25 @@ function protectedMatch(glob: string, path: string): boolean {
   return under.startsWith(dir) || under.startsWith(`${name}/`);
 }
 
-/** True when `path` matches one of `globs`, case-insensitively as globMatch does; a `!` exemption is not a glob and is skipped. */
-export function matchesAnyGlob(path: string, globs: readonly string[]): boolean {
-  return globs.some((glob) => glob.trim() !== "" && !glob.startsWith("!") && globMatch(glob.trim(), path));
-}
-
-export function isProtectedPath(path: string, extra: readonly string[] = []): boolean {
-  const globs = [...DEFAULT_PROTECTED_GLOBS, ...extra];
+/** Globs in order: a `!` exemption that matches wins over any glob; otherwise one matching glob is a hit. */
+function hitsGlobs(globs: readonly string[], path: string, match: (glob: string, path: string) => boolean): boolean {
   let hit = false;
   for (const glob of globs) {
     if (glob.startsWith("!")) {
       const pattern = glob.slice(1).trim();
-      if (pattern && protectedMatch(pattern, path)) return false;
-    } else if (!hit && protectedMatch(glob, path)) hit = true;
+      if (pattern && match(pattern, path)) return false;
+    } else if (!hit && match(glob, path)) hit = true;
   }
   return hit;
+}
+
+/** True when `path` matches one of `globs`, case-insensitively as globMatch does; a `!` exemption applies as in isProtectedPath. */
+export function matchesAnyGlob(path: string, globs: readonly string[]): boolean {
+  return hitsGlobs(globs.map((glob) => glob.trim()).filter((glob) => glob !== ""), path, globMatch);
+}
+
+export function isProtectedPath(path: string, extra: readonly string[] = []): boolean {
+  return hitsGlobs([...DEFAULT_PROTECTED_GLOBS, ...extra], path, protectedMatch);
 }
 
 /** The protected globs that are NOT test-file families: build and test config, CI and hooks, the Loop's records, .factory, learned knowledge. */
