@@ -10,6 +10,30 @@ export const NO_CHANGE_STATUS = "no_change";
 const VERDICT = "Verdict: no-change";
 const MAX_FINDING = 4000;
 const NO_DETAILS = "Plan found no change is needed (no details given).";
+const MAX_REASON = 200;
+const BOSS_DEFAULT_REASON = "Plan found it is not needed";
+
+/** Auto mode (piece 3): each optional step Plan's own "## Steps needed" section decided against, with Plan's reason
+ *  (or a default one); null for a step it said yes to, or did not mention. Never null on an unclear value — only an
+ *  exact "no" skips. */
+export interface StepsNeeded { testGaps: string | null; docReview: string | null; review: string | null }
+
+function skipReasonFor(plan: string, label: string): string | null {
+  const m = new RegExp(`^\\s*${label}\\s*:\\s*(yes|no)(?:\\s*[—-]\\s*(.+))?\\s*$`, "im").exec(plan);
+  if (!m || m[1]!.toLowerCase() !== "no") return null;
+  return ((m[2] ? m[2].trim() : "") || BOSS_DEFAULT_REASON).slice(0, MAX_REASON);
+}
+
+/** Plan's "## Steps needed" section: a skip reason per optional step, or null when it runs (missing section, missing
+ *  line, or a value that is not exactly yes/no — never skip on an unclear signal). */
+export function parseStepsNeeded(plan: string): StepsNeeded {
+  return {
+    testGaps: skipReasonFor(plan, "Test gaps"),
+    docReview: skipReasonFor(plan, "Doc review"),
+    review: skipReasonFor(plan, "Review"),
+  };
+}
+
 
 /** The finding when the plan's last non-empty line is exactly the no-change verdict, else null. */
 export function parseNoChange(plan: string): string | null {

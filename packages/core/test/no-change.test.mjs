@@ -93,3 +93,48 @@ test("no-change: a failed comment means no close is tried", async () => {
   assert.deepEqual({ commented: r.commented, closed: r.closed }, { commented: false, closed: false });
   assert.equal(r.line, "Could not comment on the issue, so it was not closed.");
 });
+
+const stepsNeeded = () => import("../src/no-change.ts").then((m) => m.parseStepsNeeded);
+const withSteps = (lines) => `# Plan\n\nsome plan text\n\n## Steps needed\n${lines}\n`;
+
+test("boss: Test gaps: no with a reason is the skip reason; other steps are untouched", async () => {
+  const parse = await stepsNeeded();
+  const r = parse(withSteps("Test gaps: no — already covered"));
+  assert.equal(r.testGaps, "already covered");
+  assert.equal(r.docReview, null);
+  assert.equal(r.review, null);
+});
+
+test("boss: no reason given gets the default sentence", async () => {
+  const parse = await stepsNeeded();
+  assert.equal(parse(withSteps("Test gaps: no")).testGaps, "Plan found it is not needed");
+});
+
+test("boss: yes, or a value that is neither yes nor no, never skips", async () => {
+  const parse = await stepsNeeded();
+  assert.equal(parse(withSteps("Test gaps: yes")).testGaps, null);
+  assert.equal(parse(withSteps("Test gaps: Maybe")).testGaps, null);
+});
+
+test("boss: a bare Review: line is not matched by Doc review's label", async () => {
+  const parse = await stepsNeeded();
+  const r = parse(withSteps("Doc review: no — x\nReview: no — y"));
+  assert.equal(r.docReview, "x");
+  assert.equal(r.review, "y");
+});
+
+test("boss: all three lines are parsed independently", async () => {
+  const parse = await stepsNeeded();
+  const r = parse(withSteps("Test gaps: yes\nDoc review: no — a\nReview: no — b"));
+  assert.deepEqual(r, { testGaps: null, docReview: "a", review: "b" });
+});
+
+test("boss: no Steps needed section at all (an older-style plan) skips nothing", async () => {
+  const parse = await stepsNeeded();
+  assert.deepEqual(parse("# Plan\n\nsome plan text\n"), { testGaps: null, docReview: null, review: null });
+});
+
+test("boss: a reason longer than 200 characters is capped", async () => {
+  const parse = await stepsNeeded();
+  assert.equal(parse(withSteps(`Test gaps: no — ${"x".repeat(250)}`)).testGaps.length, 200);
+});
