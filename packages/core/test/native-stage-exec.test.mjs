@@ -2064,6 +2064,9 @@ test("no-change: a worktree that already holds code changes (Resume, Run again) 
 const gapsStep = () => stage({ id: "custom/test-gaps-2", name: "Test gaps", kind: "skill", command: null, skillId: "skills/test-gap-writer", severity: "advisory" });
 const docsStep = () => stage({ id: "custom/doc-review-3", name: "Doc review", kind: "skill", command: null, skillId: "skills/doc-writer", severity: "advisory" });
 
+// A run that changed code: skipStage's "no code was changed" rule does not apply, so these tests reach their own rules.
+const codeChangedHost = () => fakeHost({ loop_changed_paths: (args) => (args?.sinceBase ? ["src/a.sh"] : []) }).host;
+
 async function skipRun({ implChangedPaths, runChanges, target, human = true }) {
   const { core } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: implChangedPaths, createdPaths: [] });
   const { host } = fakeHost({ loop_changed_paths: (args) => (args?.sinceBase ? runChanges : []) });
@@ -2077,16 +2080,16 @@ async function skipRun({ implChangedPaths, runChanges, target, human = true }) {
 }
 
 test("no-change: Human mode skips Test gaps when Implement already added a test file", async () => {
-  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh", "tests/a.test.mjs"], runChanges: [], target: (l) => l.config.stages[1] }), "Implement already added tests");
-  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh", "tests/conftest.py"], runChanges: [], target: (l) => l.config.stages[1] }), null, "a fixture file in a tests/ folder is not itself a test");
-  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh"], runChanges: [], target: (l) => l.config.stages[1] }), null);
+  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh", "tests/a.test.mjs"], runChanges: ["src/a.sh"], target: (l) => l.config.stages[1] }), "Implement already added tests");
+  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh", "tests/conftest.py"], runChanges: ["src/a.sh"], target: (l) => l.config.stages[1] }), null, "a fixture file in a tests/ folder is not itself a test");
+  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh"], runChanges: ["src/a.sh"], target: (l) => l.config.stages[1] }), null);
 });
 
 test("no-change: Human mode skips Doc review when every changed file is a test file", async () => {
   assert.equal(await skipRun({ implChangedPaths: ["tests/a.test.sh"], runChanges: ["tests/a.test.sh"], target: (l) => l.config.stages[2] }), "only tests changed");
   assert.equal(await skipRun({ implChangedPaths: [], runChanges: ["src/a.sh", "tests/a.test.sh"], target: (l) => l.config.stages[2] }), null);
   assert.equal(await skipRun({ implChangedPaths: [], runChanges: null, target: (l) => l.config.stages[2] }), null, "unknown changes do not skip");
-  assert.equal(await skipRun({ implChangedPaths: [], runChanges: [], target: (l) => l.config.stages[2] }), null, "no changes at all do not skip");
+  assert.equal(await skipRun({ implChangedPaths: [], runChanges: [], target: (l) => l.config.stages[2] }), "no code was changed", "no changes at all: the no-code rule skips it first");
 });
 
 test("no-change: Auto mode never skips Test gaps or Doc review", async () => {
@@ -2109,7 +2112,7 @@ const reviewGateStep = () => stage({ id: "factory/review-gate", name: "Review ga
 
 async function bossRun({ planText, human = false }) {
   const { core } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: [".factory/PLAN.md"], createdPaths: [] });
-  const { ctx } = ctxOf({ core, fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": planText }).fs });
+  const { ctx } = ctxOf({ core, host: codeChangedHost(), fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": planText }).fs });
   const plan = planStep();
   const loop = loopOf([plan, gapsStep(), docsStep(), reviewStep(), reviewGateStep()]);
   if (human) loop.config.reviewMode = "human";
@@ -2154,7 +2157,7 @@ test("boss: Human mode is unaffected by a Steps needed section (its own fixed ru
 
 test("boss: Plan's decision is cached for the whole run: every later visit to a step gets the same answer, and Plan is not re-run", async () => {
   const { core, calls } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: [".factory/PLAN.md"], createdPaths: [] });
-  const { ctx } = ctxOf({ core, fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": REAL_PLAN("Test gaps: no — x\nReview: no — y") }).fs });
+  const { ctx } = ctxOf({ core, host: codeChangedHost(), fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": REAL_PLAN("Test gaps: no — x\nReview: no — y") }).fs });
   const plan = planStep();
   const loop = loopOf([plan, gapsStep(), reviewStep(), reviewGateStep()]);
   const deps = createStageDeps(ctx, loop);
