@@ -2167,3 +2167,24 @@ test("boss: Plan's decision is cached for the whole run: every later visit to a 
   }
   assert.equal(calls.filter(([path]) => path === "/kb/loop/agent-run").length, 1, "Plan ran once");
 });
+
+async function reviewsGroupAfterPlan(steps) {
+  const { core } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: [".factory/PLAN.md"], createdPaths: [] });
+  const { ctx } = ctxOf({ core, fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": REAL_PLAN(steps) }).fs });
+  const plan = planStep();
+  const impl = stage({ id: "factory/implement", name: "Implement", kind: "skill", command: null, skillId: "skills/test-driven-development" });
+  const gate = { ...reviewGateStep(), severity: "blocking" };
+  const loop = loopOf([plan, impl, reviewStep(), gate]);
+  const deps = createStageDeps(ctx, loop);
+  const before = deps.reviewsGroup(impl);
+  await deps.runStage(plan, []);
+  return { before, after: deps.reviewsGroup(impl) };
+}
+
+test("boss: when Plan skips the final Review, Implement keeps its own review, so a change is never shipped unreviewed", async () => {
+  const skipped = await reviewsGroupAfterPlan("Review: no — tiny change");
+  assert.equal(skipped.before, false, "with a final Review planned, Implement's own review is left to it");
+  assert.equal(skipped.after, true, "Plan skipped the final Review: Implement is reviewed instead");
+  assert.equal((await reviewsGroupAfterPlan("Review: yes")).after, false, "the final Review still covers it");
+  assert.equal((await reviewsGroupAfterPlan("Test gaps: no")).after, false, "a Review line left out means the final Review runs");
+});

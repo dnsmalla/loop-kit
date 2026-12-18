@@ -1119,7 +1119,8 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
           .find((l) => l.length >= 12 && !l.startsWith("changed:")) ?? "";
         return `No change needed: ${reason.length > 240 ? `${reason.slice(0, 239)}…` : reason || "Implement changed no code and the checks pass."}`;
       },
-      reviewsGroup: (head: LoopStage) => !(factoryRole(head) === "implement" && loop.config.stages.some((r) => r.enabled && factoryRole(r) === "review")
+      // When Plan skips the final Review, Implement keeps its own step review, so no change ships unreviewed.
+      reviewsGroup: (head: LoopStage) => halt.stepsNeeded?.review != null || !(factoryRole(head) === "implement" && loop.config.stages.some((r) => r.enabled && factoryRole(r) === "review")
         && loop.config.stages.some((g) => g.enabled && g.severity === "blocking" && factoryRole(g) === "reviewGate")),
     } : {}),
   };
