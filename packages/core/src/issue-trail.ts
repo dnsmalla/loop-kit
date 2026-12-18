@@ -16,7 +16,7 @@ export interface CommentItem { source: string; id: string | null; repo: string |
 export interface TrailDeps {
   request(path: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }>;
   /** Settings → Repositories allows this operation for the provider. */
-  allowed(provider: IssueProvider, op: "commentIssue" | "createIssue"): boolean;
+  allowed(provider: IssueProvider, op: "commentIssue" | "createIssue" | "closeIssue"): boolean;
   /** A failed comment/create is logged, never thrown into the run. */
   onError?(line: string): void;
 }
