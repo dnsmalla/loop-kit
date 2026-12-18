@@ -41,11 +41,12 @@ export function parseNoChange(plan: string): string | null {
   let last = lines.length - 1;
   while (last >= 0 && lines[last]!.trim() === "") last--;
   if (last < 0 || lines[last]!.trim() !== VERDICT) return null;
-  const head = lines.findIndex((l) => /^##\s+What I found\s*$/.test(l.trim()));
+  // The model may write the heading at ## or ###, in any case, with a colon: all mean the same section.
+  const head = lines.findIndex((l) => /^#{2,3}\s+what i found\s*:?\s*$/i.test(l.trim()));
   if (head < 0 || head > last) return NO_DETAILS;
   let end = last;
   for (let i = head + 1; i < last; i++) {
-    if (/^##\s/.test(lines[i]!)) { end = i; break; }
+    if (/^#{2,3}\s/.test(lines[i]!)) { end = i; break; }
   }
   const finding = lines.slice(head + 1, end).join("\n").trim();
   return finding ? finding.slice(0, MAX_FINDING) : NO_DETAILS;

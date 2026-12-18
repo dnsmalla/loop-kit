@@ -1479,3 +1479,16 @@ test("no-change: the two kinds stay apart: Implement-changed-nothing is a succes
   assert.equal(runStatusCode({ passed: true, noChange: true }), "success", "a passed run with nothing to change is still a success");
   assert.equal(runStatusCode({ passed: false, planNoChange: "Already fixed." }), "no_change");
 });
+
+test("re-verify: a Stop pressed while a later writer ran ends the round as stopped, without running the checks again", async () => {
+  const calls = [];
+  let stopped = false;
+  const gaps = stage("gaps", "Test gaps", { kind: "skill", severity: "advisory" });
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, gaps]), base({
+    async runStage(s) { calls.push(s.id); if (s.id === "gaps") stopped = true; return { ok: true, output: "", changedPaths: ["a"] }; },
+    repair: noRepair, reverifyAfterWrites: true, isCancelled: () => stopped,
+  }));
+  assert.deepEqual(calls, ["impl", "v", "gaps"], "no second Verify after the Stop");
+  assert.equal(out.cancelled, true);
+  assert.equal(out.passed, false);
+});

@@ -138,3 +138,11 @@ test("boss: a reason longer than 200 characters is capped", async () => {
   const parse = await stepsNeeded();
   assert.equal(parse(withSteps(`Test gaps: no — ${"x".repeat(250)}`)).testGaps.length, 200);
 });
+
+test("no-change: the What I found heading is found at ## or ###, in any case, with or without a colon", async () => {
+  const { parseNoChange } = await noChange();
+  for (const heading of ["### What I found", "## What I Found:", "## what i found"]) {
+    assert.equal(parseNoChange(`${heading}\n\nAlready fixed.\n\nVerdict: no-change`), "Already fixed.", heading);
+  }
+  assert.equal(parseNoChange("### What I found\n\nA\n\n### Notes\n\nB\n\nVerdict: no-change"), "A", "the next heading ends it");
+});

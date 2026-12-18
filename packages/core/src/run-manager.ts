@@ -27,7 +27,7 @@ import { initialProjectStore } from "./templates.ts";
 import { newRunId, repoPrefixFor } from "./worktree-run.ts";
 import { createRunLogWriter, runLogPath, type RunLogWriter } from "./run-log-file.ts";
 import { stepReviewRecords } from "./review.ts";
-import { countStepReviews, summarizeSteps, type StepReviewCounts } from "./issue-trail.ts";
+import { countStepReviews, issueTarget, summarizeSteps, type StepReviewCounts } from "./issue-trail.ts";
 
 export type { RunMode } from "./factory.ts";
 export type { LoopManualShip, LoopRunRequest } from "./run-manager-loop.ts";
@@ -820,7 +820,8 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   // Plan found nothing to do: Human waits for Approve close; Auto comments and closes the issue now. Never shipped.
   // A Stop or an interruption after Plan wins: nothing is closed.
   if (outcome.planNoChange && !outcome.cancelled && !outcome.errored && !outcome.blocked) {
-    if (reviewModeOf(config) === "human") return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
+    // Human mode waits for Approve close, but only when there is an issue to close: a spec or free-text item just ends.
+    if (reviewModeOf(config) === "human" && issueTarget(run.item) !== null) return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
     const finding = outcome.planNoChange;
     const line = d.closeNoChange
       ? (await d.closeNoChange({ runId: run.live.runId, projectRoot: run.live.projectRoot, item: run.item, finding }).catch((e: unknown) => ({ line: `The issue could not be closed: ${e instanceof Error ? e.message : String(e)}`, done: false }))).line

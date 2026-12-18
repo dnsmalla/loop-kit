@@ -439,7 +439,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     const payOwedChecks = async (): Promise<NonNullable<typeof trigger> | null> => {
       const due = owed;
       owed = null;
-      if (!due) return null;
+      // A Stop that landed while the writer ran wins: the run ends as stopped, not after one more check.
+      if (!due || deps.isCancelled?.()) return null;
       deps.log(`↻ ${due.writers.join(", ")} changed ${due.files} file(s) after the checks passed; running them again`);
       for (const id of due.group.verifyIds) {
         const v = stages.find((s) => s.id === id);
@@ -648,6 +649,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (haltAfterStage) return haltAfterStage;
     }
     if (owed && !trigger && !failed) trigger = await payOwedChecks();
+    if (deps.isCancelled?.()) return cancelledOutcome();
     if (trigger) {
       iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
       const haltAfterRound = haltedOutcome();
