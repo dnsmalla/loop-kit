@@ -297,3 +297,24 @@ test("no-change: a command mixing a ready run and a nothing-to-do run is still r
   assert.equal(fin.state, "succeeded");
   assert.equal(fin.result.readyToShip, true);
 });
+
+test("no-change: a passed run that needed no change is not ready to ship, alone or beside another no-change run", async () => {
+  const w = world();
+  w.claimable = [command("c1")];
+  await pollOnce(w.deps);
+  noteRunFinished("run-i-c1", "success", "No change needed: no UI here", true);
+  await pollOnce(w.deps);
+  const fin = posts(w, "/finish").at(-1);
+  assert.equal(fin.state, "succeeded");
+  assert.deepEqual(fin.result, { readyToShip: false, shipped: false, summary: "No change needed: no UI here" });
+
+  resetBusRunnerForTests();
+  const w2 = world();
+  w2.claimable = [{ ...command("c2"), args: { projectId: "p", issueIds: ["1", "2"], ship: false } }];
+  await pollOnce(w2.deps);
+  const claim = activeClaims()[0];
+  noteRunFinished(claim.runIds[0], "success", "No change needed: x", true);
+  noteRunFinished(claim.runIds[1], "no_change", "nothing to do: y");
+  await pollOnce(w2.deps);
+  assert.equal(posts(w2, "/finish").at(-1).result.readyToShip, false, "two kinds of no change: still nothing to ship");
+});

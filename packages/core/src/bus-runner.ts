@@ -25,7 +25,8 @@ export interface BusRunnerDeps {
 }
 
 interface Claim { command: ClaimedCommand; token: string; projectRoot: string; runIds: string[]; lastProgressAt: number; lastStep: string | null }
-interface Finished { statusCode: string; statusSummary: string }
+/** `noChange`: the run passed with nothing to change (no MR), so it is done but has nothing to ship. */
+interface Finished { statusCode: string; statusSummary: string; noChange?: boolean }
 
 const PROGRESS_EVERY_MS = 30_000;
 /** A claimed command whose runs never report (a crash between the claim and the run) is finished on this timer. */
@@ -36,8 +37,8 @@ let claims = new Map<string, Claim>();
 let finished = new Map<string, Finished>();
 
 /** The run manager's `onRunFinished` hook, so a claim can finish the moment its last run ends. */
-export function noteRunFinished(runId: string, statusCode: string, statusSummary = ""): void {
-  finished.set(runId, { statusCode, statusSummary });
+export function noteRunFinished(runId: string, statusCode: string, statusSummary = "", noChange = false): void {
+  finished.set(runId, { statusCode, statusSummary, ...(noChange ? { noChange: true } : {}) });
 }
 
 export function resetBusRunnerForTests(): void {
@@ -108,8 +109,9 @@ async function finishClaim(deps: BusRunnerDeps, claim: Claim, live: readonly { r
   const statuses = mine.filter((f): f is Finished => f !== null).map((f) => f.statusCode);
   const state = expired && !done ? "interrupted" : finishStateFor(statuses);
   const summary = mine.filter((f): f is Finished => f !== null).map((f) => f.statusSummary).filter(Boolean).join("; ");
-  // Every run ended with nothing to do: succeeded, but there is nothing to ship.
-  const nothingToShip = statuses.length > 0 && statuses.every((code) => code === "no_change");
+  // Ready to ship only when some run passed with a change; a Plan no-change run and a passed run that needed no
+  // change both leave nothing to ship.
+  const nothingToShip = !mine.some((f) => f !== null && f.statusCode === "success" && f.noChange !== true);
   const r = await post(deps, `/bus/commands/${claim.command.id}/finish`, { claimToken: claim.token, state, result: finishResult(state, summary, nothingToShip) });
   // 200 = finished; 409 LEASE_LOST = the lease or the command is gone, so nothing is left to report.
   if (r.status === 200 || r.status === 409) {
