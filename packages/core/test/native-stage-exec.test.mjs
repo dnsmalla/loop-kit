@@ -2077,7 +2077,8 @@ async function skipRun({ implChangedPaths, runChanges, target, human = true }) {
 }
 
 test("no-change: Human mode skips Test gaps when Implement already added a test file", async () => {
-  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh", "tests/a.test.sh"], runChanges: [], target: (l) => l.config.stages[1] }), "Implement already added tests");
+  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh", "tests/a.test.mjs"], runChanges: [], target: (l) => l.config.stages[1] }), "Implement already added tests");
+  assert.equal(await skipRun({ implChangedPaths: ["src/a.sh", "tests/conftest.py"], runChanges: [], target: (l) => l.config.stages[1] }), null, "a fixture file in a tests/ folder is not itself a test");
   assert.equal(await skipRun({ implChangedPaths: ["src/a.sh"], runChanges: [], target: (l) => l.config.stages[1] }), null);
 });
 
@@ -2091,4 +2092,14 @@ test("no-change: Human mode skips Doc review when every changed file is a test f
 test("no-change: Auto mode never skips Test gaps or Doc review", async () => {
   assert.equal(await skipRun({ implChangedPaths: ["tests/a.test.sh"], runChanges: ["tests/a.test.sh"], target: (l) => l.config.stages[1], human: false }), null);
   assert.equal(await skipRun({ implChangedPaths: ["tests/a.test.sh"], runChanges: ["tests/a.test.sh"], target: (l) => l.config.stages[2], human: false }), null);
+});
+
+test("no-change: Human mode gets no reviewStep dep at all, so no AI step review runs for a grouped or ungrouped code stage", async () => {
+  const impl = stage({ id: "i", name: "Implement", kind: "skill", command: null, skillId: "skills/test-driven-development" });
+  const { ctx: ctxHuman } = ctxOf({});
+  const humanLoop = loopOf([impl]);
+  humanLoop.config.reviewMode = "human";
+  assert.equal(createStageDeps(ctxHuman, humanLoop).reviewStep, undefined);
+  const { ctx: ctxAuto } = ctxOf({});
+  assert.equal(typeof createStageDeps(ctxAuto, loopOf([impl])).reviewStep, "function");
 });

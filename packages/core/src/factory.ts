@@ -577,15 +577,17 @@ const MODE_ROLES: Record<Exclude<RunMode, "full" | "rework">, readonly FactoryRo
 
 /**
  * The Factory loop's config narrowed to the stages one run mode runs. Never mutates `base`. In Human mode (the Final
- * review switch) the person reviews the MR, so the run's copy also drops the AI Review step, the Review gate and every
- * AI step review; the saved process keeps them, so switching back to Auto restores them.
+ * review switch) the person reviews the MR, so the run's copy also drops the AI Review step and the Review gate; the
+ * saved process keeps them, so switching back to Auto restores them. Every per-step AI review is also suppressed, but
+ * NOT by flipping each stage's `reviewAfter` here: that flag also decides `isCodeWritingStage` (loopback.ts), and
+ * forcing it false on every stage would empty `loopbackGroups` for the whole run, losing the Verify-failure
+ * send-back-to-the-code-stage repair path. Human mode's runner instead gets no `reviewStep` dependency at all
+ * (stage-exec.ts createStageDeps), which suppresses every review without touching how stages are grouped.
  */
 export function configFor(mode: RunMode, base: LoopEngineConfig): LoopEngineConfig {
   const copy = modeConfig(mode, base);
   if (base.reviewMode !== "human") return copy;
-  copy.stages = copy.stages
-    .filter((s) => { const role = factoryRole(s); return role !== "review" && role !== "reviewGate"; })
-    .map((s) => ({ ...s, reviewAfter: false }));
+  copy.stages = copy.stages.filter((s) => { const role = factoryRole(s); return role !== "review" && role !== "reviewGate"; });
   return copy;
 }
 

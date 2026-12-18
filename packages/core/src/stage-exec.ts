@@ -1124,7 +1124,9 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
     skipStage: async (s) => {
       if (!isFactoryLoop(loop) || reviewModeOf(loop.config) !== "human") return null;
       if (s.skillId === "skills/test-gap-writer") {
-        return (halt.implementChanged ?? []).some(isTestPath) ? "Implement already added tests" : null;
+        // isTestFileName (not isTestPath): a lone conftest.py/helper in a tests/ folder is not a test, so it must not
+        // read as "Implement already added tests" — matches how this file elsewhere decides "a step wrote a test".
+        return (halt.implementChanged ?? []).some(isTestFileName) ? "Implement already added tests" : null;
       }
       if (s.skillId === "skills/doc-writer") {
         const changes = await runChangesNow(ctx);
@@ -1135,10 +1137,14 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
     halt: () => halt.reason,
     haltIsError: () => halt.isError,
     snapshotBefore: () => takeStepSnapshot(ctx),
-    reviewStep: async (s, snapshot) => {
-      if (isFactoryLoop(loop)) await clearPlanFixes(ctx);
-      return reviewStepOnce(ctx, loop, s, snapshot, halt);
-    },
+    // Human mode: the person reviews the MR, so no reviewStep dep at all — not reviewAfter:false on every stage,
+    // which would also empty loopbackGroups (see configFor's comment in factory.ts).
+    ...(isFactoryLoop(loop) && reviewModeOf(loop.config) === "human" ? {} : {
+      reviewStep: async (s, snapshot) => {
+        if (isFactoryLoop(loop)) await clearPlanFixes(ctx);
+        return reviewStepOnce(ctx, loop, s, snapshot, halt);
+      },
+    }),
     noteUnresolvedReview: (s, findings) => noteUnresolvedStep(ctx, s, findings),
     recordFindings: async (_stage, entry) => {
       await recordRoundFindings(ctx, entry);
