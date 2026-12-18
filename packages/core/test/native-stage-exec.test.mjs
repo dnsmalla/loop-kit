@@ -2042,7 +2042,7 @@ const planRun = async ({ planText, changedPaths, factory = true, worktreeChanges
   const loop = factory ? loopOf([plan, stage({ id: "v", command: "make test" })]) : { ...loopOf([plan]), defaultKey: "regression" };
   const deps = createStageDeps(ctx, loop);
   await deps.runStage(plan, []);
-  return deps.noChange?.() ?? null;
+  return deps.planNoChange?.() ?? null;
 };
 
 test("no-change: a Factory Plan that ends with the verdict and wrote only .factory/ reports the finding", async () => {

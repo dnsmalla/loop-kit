@@ -24,7 +24,9 @@ test("a step comment names the round, not an attempt", () => {
 
 test("no-change: the run summary of a nothing-to-do run says so instead of the raw status code", async () => {
   const { runSummaryBody } = await import("../src/issue-trail.ts");
-  const body = runSummaryBody({ process: "Factory", runId: "r1", statusCode: "no_change", statusSummary: "nothing to do: Already fixed.", steps: [], changedFiles: null, durationSeconds: 3, costUsd: 0 });
-  assert.match(body, /run summary\*\* — nothing to do/);
+  // A Plan no-change run reaches the trail with noChange set (run-manager.ts), the same as an Implement-changed-nothing run.
+  const body = runSummaryBody({ process: "Factory", runId: "r1", statusCode: "awaiting_review", statusSummary: "nothing to do: Already fixed.", steps: [], changedFiles: null, durationSeconds: 3, costUsd: 0, noChange: true });
+  assert.match(body, /No change needed for this issue/);
+  assert.doesNotMatch(body, /made the change/, "a held no-change run never claims a change was made");
   assert.doesNotMatch(body, /no_change/);
 });

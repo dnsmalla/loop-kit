@@ -47,12 +47,14 @@ export type ProgressEvent =
   | { type: "loopback"; stage: LoopStage; round: number; maxRounds: number; reason: "tests" | "review" }
   | { type: "paused"; paused: boolean };
 export interface RunnerDeps {
-  /** Asked after each passed stage: true ends the run as passed without running the remaining stages. */
-  endAfter?(stage: LoopStage): Promise<boolean>;
+  /** Asked after each passed stage: true ends the run as passed without running the remaining stages; a string does too, as the run's summary. */
+  endAfter?(stage: LoopStage): Promise<boolean | string>;
   /** Execute one stage once. `prior` is every outcome so far (including earlier iterations). Throws for an unsupported kind. */
   runStage(stage: LoopStage, prior: readonly StageOutcome[], loopback?: LoopbackContext): Promise<StageRunResult>;
   /** Persist one round's findings (.factory/FINDINGS.md) so the person can read every round; a Factory review also goes into the plan. */
   recordFindings?(stage: LoopStage, entry: FindingsEntry): Promise<void>;
+  /** False when a group's head step gets no AI review of its own (a later, blocking review covers it). Defaults to true. */
+  reviewsGroup?(head: LoopStage): boolean;
   /**
    * Ask the repair agent to fix a failed stage. `attempt` is 1-based for this stage/run. `opts.review` marks a repair
    * of AI step-review findings rather than of a failed stage, so the agent is told the step passed and what to fix.
@@ -76,7 +78,7 @@ export interface RunnerDeps {
   /** True when the current halt is an agent call that failed with nothing out of scope: the Mac's `.error`, not `blocked`. */
   haltIsError?(): boolean;
   /** Factory: the finding when the stage that just passed (Plan) answered no-change; the run then ends. Null otherwise. */
-  noChange?(): string | null;
+  planNoChange?(): string | null;
   /** A reason this stage is redundant and should not run (Human mode), or null to run it as usual. */
   skipStage?(stage: LoopStage): Promise<string | null>;
   /**
@@ -166,8 +168,10 @@ export interface LoopRunOutcome {
   stoppedAtLimit?: boolean;
   /** Set only on a stopped run: it used up its loopback rounds, or a budget ended a run that has a Verify loopback. */
   loopback?: LoopbackSummary;
+  /** Passed without changing anything, as endAfter decided (its summary says why): nothing to ship, hold or review. */
+  noChange?: boolean;
   /** Ended by a Plan that found no change is needed: the finding (the run's "nothing to do" state, never shipped). */
-  noChange?: string;
+  planNoChange?: string;
 }
 
 /** Step-review state that outlives one iteration, so a closed step is not reviewed again later in the run. */
@@ -480,8 +484,9 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       const codeGroup = groupOfCode(groups, stage.id);
       const verifyGroup = groupOfVerify(groups, stage.id);
       const groupHead = codeGroup?.codeStages[0];
+      const groupReviewed = groupHead !== undefined && deps.reviewStep !== undefined && (deps.reviewsGroup?.(groupHead) ?? true);
       // A grouped code stage is reviewed once its Verify passes, so it never takes the in-place review below.
-      if (codeGroup && groupHead && stage.id === groupHead.id && deps.reviewStep && !reviews.closed.has(groupHead.id) && !groupBaseline.has(codeGroup.closerId)) {
+      if (codeGroup && groupHead && stage.id === groupHead.id && groupReviewed && !reviews.closed.has(groupHead.id) && !groupBaseline.has(codeGroup.closerId)) {
         groupBaseline.set(codeGroup.closerId, deps.snapshotBefore ? await deps.snapshotBefore(stage) : null);
       }
       // The baseline is taken before the stage writes anything, so its review sees only this stage's diff.
@@ -525,11 +530,11 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       // An advisory one falls through like any other advisory failure. A Stop during the stage wins over the timeout.
       if (result.timedOut && deps.isCancelled?.()) return cancelledOutcome();
       // Plan found the work item needs no change: the run ends here as "nothing to do", with the finding.
-      const finding = result.ok ? deps.noChange?.() ?? null : null;
+      const finding = result.ok ? deps.planNoChange?.() ?? null : null;
       if (finding) {
         iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
         const first = finding.split(/\r?\n/, 1)[0]!.slice(0, 120);
-        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: `nothing to do: ${first}`, noChange: finding };
+        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: `nothing to do: ${first}`, planNoChange: finding };
       }
       if (result.timedOut && stage.severity === "blocking") {
         iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
@@ -538,18 +543,19 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       // A caller may end the run as passed right after a stage (the step driver: the agent skipped its step and wrote
       // nothing, so there is nothing for the remaining stages to check). The run stays ONE loop, so a step that does
       // go on keeps its Verify loopback and its review order.
-      if (result.ok && deps.endAfter && (await deps.endAfter(stage))) {
+      const endNow = result.ok && deps.endAfter ? await deps.endAfter(stage) : false;
+      if (endNow) {
         // Files an earlier step wrote are checked before the run may pass.
         if (owed) {
           const failedAgain = await payOwedChecks();
           if (failedAgain) { trigger = failedAgain; break; }
         }
         iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
-        return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: `passed after ${iterationsUsed} iteration${plural(iterationsUsed)}` };
+        return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: typeof endNow === "string" ? endNow : `passed after ${iterationsUsed} iteration${plural(iterationsUsed)}`, ...(typeof endNow === "string" ? { noChange: true } : {}) };
       }
       if (result.ok) undoneWrites.delete(stage.id);
       if (result.ok && runsOncePerRun(stage)) passedOnce.add(stage.id);
-      if (result.ok && codeGroup && groupHead && deps.reviewStep && !reviews.closed.has(groupHead.id)) reviewDue.add(codeGroup.closerId);
+      if (result.ok && codeGroup && groupHead && groupReviewed && !reviews.closed.has(groupHead.id)) reviewDue.add(codeGroup.closerId);
       if (result.ok && codeGroup && deps.codeChanged) groupCodeChanged.set(codeGroup.closerId, await Promise.resolve().then(() => deps.codeChanged?.() ?? null).catch(() => null));
       if (codeGroup) {
         if (result.ok && loopbackContext && codeGroup.codeStages.length === 1 && result.changedPaths?.length === 0) wroteNothing.set(codeGroup.closerId, result.output);
@@ -787,13 +793,13 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
  * or a pause that timed out is `aborted` (the Mac's `LoopEngineStatus.aborted`); an agent call that failed with nothing out
  * of scope is `error`; otherwise `success` or `failed`.
  */
-export function runStatusCode(o: Pick<LoopRunOutcome, "passed" | "cancelled" | "blocked" | "errored" | "stoppedAtLimit" | "noChange"> & { awaitingReview?: boolean }): string {
+export function runStatusCode(o: Pick<LoopRunOutcome, "passed" | "cancelled" | "blocked" | "errored" | "stoppedAtLimit" | "planNoChange"> & { awaitingReview?: boolean }): string {
   // Held for a person: checked first so no later code mistakes the run for success and ships it.
   if (o.awaitingReview) return "awaiting_review";
   if (o.blocked) return "blocked.repair_out_of_scope";
   if (o.errored) return "error";
   if (o.cancelled) return "aborted";
-  if (o.noChange) return NO_CHANGE_STATUS;
+  if (o.planNoChange) return NO_CHANGE_STATUS;
   if (o.stoppedAtLimit) return LOOPBACK_STOPPED_CODE;
   return o.passed ? "success" : "failed";
 }

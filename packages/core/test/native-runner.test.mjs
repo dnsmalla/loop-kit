@@ -882,6 +882,34 @@ test("loopback: a fix round that wrote nothing while the tests still fail stops 
   assert.equal((await run(true)).passed, true, "a flaky test still gets its re-run");
 });
 
+test("endAfter may end the run as passed with its own summary", async () => {
+  const ran = [];
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, stage("gaps", "Test gaps")]), base({
+    async runStage(s) { ran.push(s.id); return { ok: true, output: "" }; }, repair: noRepair,
+    async endAfter(s) { return s.id === "v" ? "No change needed: nothing applies" : false; },
+  }));
+  assert.equal(out.passed, true);
+  assert.equal(out.statusSummary, "No change needed: nothing applies");
+  assert.deepEqual(ran, ["impl", "v"], "nothing after it runs");
+});
+
+test("loopback: with reviewsGroup false the step gets no review of its own, and a review gate's findings still go back to it", async () => {
+  const gate = { ...stage("gate", "Review gate"), kind: "artifactCheck", command: null };
+  let reviews = 0, gateRuns = 0;
+  const recorded = [];
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, gate], { consecutiveFailureStop: 5 }), base({
+    async runStage(s) { if (s.id === "gate") { gateRuns += 1; return { ok: gateRuns > 1, output: "gate" }; } return { ok: true, output: "", changedPaths: ["a.ts"] }; },
+    repair: noRepair,
+    async reviewStep() { reviews += 1; return { verdict: "approve", findings: "" }; },
+    reviewsGroup: () => false,
+    async gateLoopback(s) { return s.id === "gate" ? { codeStageId: "impl", findings: "- [high] fix it" } : null; },
+    async recordFindings(_s, entry) { recorded.push(entry); },
+  }));
+  assert.equal(reviews, 0, "no step review");
+  assert.equal(out.passed, true);
+  assert.deepEqual(recorded, [{ round: 1, source: "review", text: "- [high] fix it" }]);
+});
+
 test("loopback: every round is recorded, the code stage is told only the latest", async () => {
   const contexts = [];
   const recorded = [];
@@ -1352,10 +1380,10 @@ test("no-change: a stage that reports no-change ends the run before the next ste
   const out = await runNativeLoop(cfg3([planStage, code("impl", "Implement"), verify]), base({
     async runStage(s) { calls.push(s.id); if (s.id === "plan") planned = true; return { ok: true, output: "", changedPaths: [] }; },
     repair: noRepair,
-    noChange: () => (planned ? "Already fixed in a.ts:3" : null),
+    planNoChange: () => (planned ? "Already fixed in a.ts:3" : null),
   }));
   assert.deepEqual(calls, ["plan"]);
-  assert.equal(out.noChange, "Already fixed in a.ts:3");
+  assert.equal(out.planNoChange, "Already fixed in a.ts:3");
   assert.equal(out.passed, false);
   assert.equal(out.failedStage, null);
   assert.equal(out.statusSummary, "nothing to do: Already fixed in a.ts:3");
@@ -1367,7 +1395,7 @@ test("no-change: the summary takes the finding's first line, at most 120 charact
   const out = await runNativeLoop(cfg3([planStage, verify]), base({
     async runStage() { return { ok: true, output: "", changedPaths: [] }; },
     repair: noRepair,
-    noChange: () => `${"y".repeat(200)}\nsecond line`,
+    planNoChange: () => `${"y".repeat(200)}\nsecond line`,
   }));
   assert.equal(out.statusSummary, `nothing to do: ${"y".repeat(120)}`);
 });
@@ -1386,7 +1414,7 @@ test("re-verify: an early pass (endAfter) still runs the checks a previous write
 });
 
 test("no-change: a cancelled run is aborted, not no_change", () => {
-  assert.equal(runStatusCode({ passed: false, noChange: "x", cancelled: true }), "aborted");
+  assert.equal(runStatusCode({ passed: false, planNoChange: "x", cancelled: true }), "aborted");
 });
 
 test("human mode: a code step with reviewAfter false gets no AI step review, also inside a Verify group", async () => {
@@ -1439,10 +1467,15 @@ test("boss: a no-change plan wins over any Steps needed section: skipStage is ne
   const out = await runNativeLoop(cfg3([planStage, code("impl", "Implement"), verify, gaps]), base({
     async runStage(s) { calls.push(s.id); return { ok: true, output: "", changedPaths: [] }; },
     repair: noRepair,
-    noChange: () => (calls.includes("plan") ? "Already fixed." : null),
+    planNoChange: () => (calls.includes("plan") ? "Already fixed." : null),
     skipStage: async (s) => { asked.push(s.id); return null; },
   }));
   assert.deepEqual(calls, ["plan"]);
-  assert.equal(out.noChange, "Already fixed.");
+  assert.equal(out.planNoChange, "Already fixed.");
   assert.ok(!asked.includes("gaps"), "Test gaps is never reached, so its skip decision is never read");
+});
+
+test("no-change: the two kinds stay apart: Implement-changed-nothing is a success, a Plan no-change is no_change", () => {
+  assert.equal(runStatusCode({ passed: true, noChange: true }), "success", "a passed run with nothing to change is still a success");
+  assert.equal(runStatusCode({ passed: false, planNoChange: "Already fixed." }), "no_change");
 });

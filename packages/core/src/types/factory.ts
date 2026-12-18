@@ -4,6 +4,8 @@ export interface ShipStatus {
   state: "open" | "merged" | "closed";
   ci: "none" | "pending" | "success" | "failed";
   ciSummary: string | null;
+  /** Whether the provider says this can merge without conflicts; 'unknown' while closed/merged or not yet computed. */
+  mergeable: "yes" | "no" | "unknown";
   comments: ShipComment[];
   commits?: { sha: string }[];
 }

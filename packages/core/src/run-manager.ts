@@ -121,7 +121,7 @@ export interface RunManagerDeps {
    * posts the run summary. `steps`, `durationSeconds`, `costUsd` and `shipLine` (the autoShip log line,
    * "" when none) describe the run for that summary.
    */
-  onRunFinished?(info: { runId: string; itemKey: string; projectRoot: string; mode: RunMode; statusCode: string; statusSummary: string; item: RunItem; steps: { name: string; ok: boolean; attempts: number }[]; durationSeconds: number; costUsd: number | null; shipLine: string; stepReviews: StepReviewCounts | null }): void;
+  onRunFinished?(info: { runId: string; itemKey: string; projectRoot: string; mode: RunMode; statusCode: string; statusSummary: string; item: RunItem; steps: { name: string; ok: boolean; attempts: number }[]; durationSeconds: number; costUsd: number | null; shipLine: string; stepReviews: StepReviewCounts | null; noChange?: boolean }): void;
 }
 
 /** The host's RunInfo (Phase A Task 4), camelCase on the wire. */
@@ -609,7 +609,8 @@ async function executeFactoryRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, 
     // the manual Ship. The board shows a held run as "Record pending" and offers no Ship or Resume for it.
     let shipLine = "";
     // A stopped run opens no MR, so there is nothing to ship and no "Opening the MR" note.
-    if (entry && d.autoShip && runStatusCode(finished.outcome) !== LOOPBACK_STOPPED_CODE) {
+    // A run that needed no change has nothing to ship: no MR, no "not shipped" comment.
+    if (entry && d.autoShip && runStatusCode(finished.outcome) !== LOOPBACK_STOPPED_CODE && !finished.outcome.noChange) {
       run.live.note = "Opening the MR";
       emit();
       const f = finished;
@@ -624,6 +625,8 @@ async function executeFactoryRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, 
         runId: run.live.runId, itemKey: run.item.key, projectRoot: run.live.projectRoot, mode: run.live.mode, statusCode: runStatusCode(o), statusSummary: o.statusSummary,
         item: run.item, steps: summarizeSteps(o.stages), stepReviews: countStepReviews(o.stepReviews),
         durationSeconds: (d.now().getTime() - started.getTime()) / 1000, costUsd: o.costUsd ?? null, shipLine,
+        // Either kind of "nothing to do" (Implement changed nothing, or Plan said no-change) reads the same on the issue.
+        ...(o.noChange || o.planNoChange ? { noChange: true } : {}),
       });
     } catch { /* a listener must never change the run's own outcome */ }
   }
@@ -816,9 +819,9 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   log(outcome.cancelled ? "Loop cancelled." : outcome.passed ? "Loop passed." : runStatusCode(outcome) === NO_CHANGE_STATUS ? `Loop: ${outcome.statusSummary}` : `Loop failed: ${outcome.statusSummary}`);
   // Plan found nothing to do: Human waits for Approve close; Auto comments and closes the issue now. Never shipped.
   // A Stop or an interruption after Plan wins: nothing is closed.
-  if (outcome.noChange && !outcome.cancelled && !outcome.errored && !outcome.blocked) {
+  if (outcome.planNoChange && !outcome.cancelled && !outcome.errored && !outcome.blocked) {
     if (reviewModeOf(config) === "human") return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
-    const finding = outcome.noChange;
+    const finding = outcome.planNoChange;
     const line = d.closeNoChange
       ? (await d.closeNoChange({ runId: run.live.runId, projectRoot: run.live.projectRoot, item: run.item, finding }).catch((e: unknown) => ({ line: `The issue could not be closed: ${e instanceof Error ? e.message : String(e)}`, done: false }))).line
       : "";
@@ -827,7 +830,7 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   }
   // Human review mode: a finished run that would auto-ship waits for a person instead. runStatusCode reads the flag.
   const held = holdsForHuman(config, { mode: run.live.mode, statusCode: runStatusCode(outcome), needsDecision: needsDecisionSummary(outcome) !== null, failedRole: outcome.failedStage ? factoryRole(outcome.failedStage) : null });
-  if (held) return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
+  if (held && !outcome.noChange) return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
   // Every other failure (tests, review, final gate, check mode, cost or time) is the warning state, not a draft MR;
   // cancel, guard block, error and an intake decision keep their own states.
   const stopped = !outcome.passed && !outcome.cancelled && !outcome.blocked && !outcome.errored && needsDecisionSummary(outcome) === null && run.live.mode !== "intakeOnly";
@@ -972,8 +975,8 @@ async function saveRecord(d: RunManagerDeps, run: ManagedRun, fs: FsApi, f: Fini
     workItem: { source: item.source, id: item.id, title: item.title },
     worktree: { runId: live.runId, branch: f.info.branch, baseCommit: f.info.baseCommit, repo: f.info.repo },
     ...awaitingFact(f.outcome, live.mode),
-    ...(f.outcome.noChange && f.outcome.awaitingReview ? { awaitingClose: { finding: f.outcome.noChange } } : {}),
-    ship: null, needsDecision: needsDecisionSummary(f.outcome), diffSummary, costUsd: f.outcome.costUsd ?? stages.reduce((n, st) => n + (st.costUsd ?? 0), 0),
+    ...(f.outcome.planNoChange && f.outcome.awaitingReview ? { awaitingClose: { finding: f.outcome.planNoChange } } : {}),
+    ship: null, needsDecision: needsDecisionSummary(f.outcome), diffSummary, ...(f.outcome.noChange ? { noChange: true } : {}), costUsd: f.outcome.costUsd ?? stages.reduce((n, st) => n + (st.costUsd ?? 0), 0),
   };
   const copy = live.mode === "full" || live.mode === "intakeOnly";
   const prefix = repoPrefixFor(live.projectRoot, f.info.worktree);

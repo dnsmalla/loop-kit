@@ -140,32 +140,87 @@ export interface SummaryFacts {
   stepReviews?: StepReviewCounts | null;
   /** The MR/PR this run opened, or the reason none was opened. */
   mergeRequest?: { url: string } | { notOpened: string } | null;
+  /** The run passed without changing anything: the issue did not apply. */
+  noChange?: boolean;
 }
 
-const STATUS_WORD: Record<string, string> = { success: "passed", failed: "failed", aborted: "cancelled", awaiting_review: "waiting for your review", error: "ended with an error", no_change: "nothing to do" };
+/**
+ * Text an agent or a person wrote, shown as plain prose: one line, Markdown marks escaped, and mentions and links
+ * broken (a zero-width space), so it can neither format the comment nor notify anyone.
+ */
+export function plainText(text: string, max = 400): string {
+  // Cut by code point, so an emoji is never split into a lone surrogate (the host would refuse the whole comment).
+  const chars = Array.from(displayLine(text).trim());
+  const cut = chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : chars.join("");
+  return cut
+    // Only what can start a link, an image, emphasis, a table cell, HTML, an entity or math mid-line; the line always
+    // starts with fixed text, so heading, list and quote marks are harmless.
+    .replace(/([\\`*_[\]<|~$&])/g, "\\$1")
+    // Hosts link references by their sigil (#12, !3, ~label, %milestone, &epic, $snippet): break each one.
+    .replace(/([#!~%&$])(?=\w)/g, "$1\u200b")
+    .replace(/@/g, "@\u200b").replace(/:\/\//g, ":\u200b//").replace(/\b(www)\./gi, "$1\u200b.");
+}
 
-/** The end-of-run comment: outcome, every step with its result and attempts, what changed, cost, time, and the MR. */
+interface Outcome { title: string; what: string; next: string | null }
+
+/** What a person reading the issue needs: what happened, in words, and what to do about it. */
+function outcomeOf(f: SummaryFacts): Outcome {
+  const mr = f.mergeRequest ?? null;
+  const proc = plainText(f.process, 60);
+  if (f.noChange) {
+    return { title: "No change needed for this issue", what: `${proc} compared this issue with the code in this repository and found nothing to change here. Nothing was committed and no merge request was opened.`, next: "Close this issue, or move it to the repository it belongs to." };
+  }
+  if (f.statusCode === "success") {
+    if (mr && "url" in mr) return { title: "Done: a draft merge request is ready", what: `${proc} made the change and the project's checks passed.`, next: `Review the draft merge request and merge it when it looks right: ${mr.url}` };
+    if (mr) return { title: "Change made, but no merge request was opened", what: `${proc} made the change and the project's checks passed. The merge request was not opened: ${plainText(mr.notOpened, 300)}`, next: "Fix that, then open it from the Factory board in LLM-IDE (Ship)." };
+    return { title: "Finished", what: `${proc} finished and its checks passed.`, next: null };
+  }
+  if (f.statusCode === "awaiting_review") return { title: "Waiting for your review", what: `${proc} made the change and the project's checks passed. It is held for a person before anything is shipped.`, next: "Open it in LLM-IDE: Approve to open the merge request, or Request changes." };
+  if (f.statusCode === "aborted") return { title: "Cancelled", what: `The ${proc} run was stopped before it finished. Nothing was shipped.`, next: null };
+  if (f.statusCode.startsWith("blocked")) return { title: "Stopped by a safety check", what: `A step tried to change something it may not change, so ${proc} stopped and undid that change. Nothing was shipped.`, next: "Open the run on the Factory board in LLM-IDE to see which file, then run it again or make the change by hand." };
+  if (f.statusCode === "error") return { title: "Stopped by an error", what: `${proc} hit an error that was not about the code (for example a lost connection). Nothing was shipped.`, next: "Run it again from the Factory board in LLM-IDE." };
+  if (f.statusCode.startsWith("stopped")) return { title: "Stopped before finishing", what: `${proc} could not finish this issue within its rounds, so nothing was shipped.`, next: "Open the run on the Factory board in LLM-IDE to see what is left, then run it again or finish it by hand." };
+  return { title: "Failed", what: `A step of ${proc} failed, so nothing was shipped.`, next: "Open the run on the Factory board in LLM-IDE to see the failing step, then run it again." };
+}
+
+/** The status line split into the run's own reason and the notes the runner appended (lint, step reviews). */
+function reasonAndNotes(summary: string): { reason: string; notes: string[] } {
+  const text = displayLine(summary).trim().replace(/^No change needed:\s*/, "");
+  const at = text.search(/ Lint: | · step reviews: /);
+  const reason = (at < 0 ? text : text.slice(0, at)).trim();
+  const notes = at < 0 ? [] : text.slice(at).split(/ (?=Lint: )| · (?=step reviews: )/).map((n) => n.replace(/^·\s*/, "").trim()).filter(Boolean);
+  return { reason, notes };
+}
+
+/**
+ * The end-of-run comment, for a person who did not watch the run: a headline, what happened and why in plain words,
+ * what to do next, and the technical details (steps, notes, run id, time, cost) folded underneath.
+ */
 export function runSummaryBody(f: SummaryFacts): string {
-  const word = STATUS_WORD[f.statusCode] ?? (f.statusCode.startsWith("blocked") ? "blocked" : f.statusCode.startsWith("stopped") ? "stopped at its limit, no MR opened" : displayLine(f.statusCode).slice(0, 40));
-  const lines = [`**${displayLine(f.process).replace(/[*`]/g, "").slice(0, 60)} · run summary** — ${word}`, "", `Run ${code(f.runId, 80)}`];
-  const summary = displayLine(f.statusSummary).trim();
-  if (summary) lines.push(`Result: ${code(summary, 200)}`);
+  const o = outcomeOf(f);
+  const { reason, notes } = reasonAndNotes(f.statusSummary);
+  const lines = [`### ${o.title}`, "", o.what];
+  if (reason && !/^passed after \d+ iterations?$/.test(reason)) lines.push("", `**${f.statusCode === "success" ? "Why" : "Reason"}:** ${plainText(reason)}`);
+  const changed = !!f.changedFiles && f.changedFiles.length > 0;
+  if (changed) lines.push("", changedLine(f.changedFiles!));
+  if (o.next) lines.push("", `**Next:** ${o.next}`);
+  const details: string[] = [];
   if (f.steps.length > 0) {
-    lines.push("", "| Step | Result | Attempts |", "|---|---|---|");
+    details.push("| Step | Result | Runs |", "|---|---|---|");
     // A "|" ends a table cell even inside a code span, so it is escaped.
-    for (const s of f.steps.slice(0, MAX_STEPS)) lines.push(`| ${code(s.name, 80).replace(/\|/g, "\\|")} | ${s.ok ? "passed" : "failed"} | ${s.attempts} |`);
-    if (f.steps.length > MAX_STEPS) lines.push(`| … and ${f.steps.length - MAX_STEPS} more | | |`);
-    lines.push("");
+    for (const s of f.steps.slice(0, MAX_STEPS)) details.push(`| ${code(s.name, 80).replace(/\|/g, "\\|")} | ${s.ok ? "passed" : "failed"} | ${s.attempts} |`);
+    if (f.steps.length > MAX_STEPS) details.push(`| … and ${f.steps.length - MAX_STEPS} more | | |`);
+    details.push("");
   }
   const reviews = formatStepReviews(f.stepReviews);
-  if (reviews) lines.push(`Step reviews: ${reviews}`);
-  lines.push(f.changedFiles && f.changedFiles.length > 0 ? changedLine(f.changedFiles) : "Changed files: none");
-  const facts: string[] = [];
-  if (typeof f.durationSeconds === "number" && Number.isFinite(f.durationSeconds)) facts.push(`time ${Math.max(0, Math.round(f.durationSeconds))} s`);
-  if (typeof f.costUsd === "number" && Number.isFinite(f.costUsd) && f.costUsd > 0) facts.push(`cost $${f.costUsd.toFixed(2)}`);
-  if (facts.length) lines.push(facts.join(" · "));
-  if (f.mergeRequest && "url" in f.mergeRequest) lines.push(`Merge request: ${f.mergeRequest.url}`);
-  else if (f.mergeRequest) lines.push(`Merge request: not opened — ${displayLine(f.mergeRequest.notOpened).slice(0, 300)}`);
+  if (reviews) details.push(`Step reviews: ${reviews}`);
+  for (const n of notes) if (!n.startsWith("step reviews:")) details.push(plainText(n, 200));
+  if (!changed) details.push("Changed files: none");
+  const facts = [`Run ${code(f.runId, 80)}`];
+  if (typeof f.durationSeconds === "number" && Number.isFinite(f.durationSeconds)) facts.push(`${Math.max(0, Math.round(f.durationSeconds))} s`);
+  if (typeof f.costUsd === "number" && Number.isFinite(f.costUsd) && f.costUsd > 0) facts.push(`$${f.costUsd.toFixed(2)}`);
+  details.push(facts.join(" · "));
+  lines.push("", "<details><summary>Run details</summary>", "", ...details, "", "</details>", "", `<sub>Posted by LLM-IDE (${plainText(f.process, 60)})</sub>`);
   return lines.join("\n");
 }
 
