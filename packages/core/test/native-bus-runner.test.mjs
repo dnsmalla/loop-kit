@@ -270,3 +270,30 @@ test("a partial start reports the issues that did not start, not 'not found'", a
   assert.deepEqual(posts(w, "/events").at(-1), { claimToken: "tok-c1", type: "progress", payload: { step: "1 issue(s) not started" } });
   assert.deepEqual(activeClaims().map((c) => c.runIds), [["run-i-c1"]]);
 });
+
+test("no-change: a run Plan ended with nothing to do finishes the phone command as succeeded, ready to ship false, with its summary", async () => {
+  assert.equal(finishStateFor(["no_change"]), "succeeded");
+  assert.equal(finishStateFor(["success", "no_change"]), "succeeded");
+  assert.equal(finishStateFor(["no_change", "failed"]), "failed");
+  const w = world();
+  w.claimable = [command("c1")];
+  await pollOnce(w.deps);
+  noteRunFinished("run-i-c1", "no_change", "nothing to do: Already fixed.");
+  await pollOnce(w.deps);
+  const fin = posts(w, "/finish").at(-1);
+  assert.equal(fin.state, "succeeded");
+  assert.deepEqual(fin.result, { readyToShip: false, shipped: false, summary: "nothing to do: Already fixed." });
+});
+
+test("no-change: a command mixing a ready run and a nothing-to-do run is still ready to ship", async () => {
+  const w = world();
+  w.claimable = [{ ...command("c1"), args: { projectId: "p", issueIds: ["1", "2"], ship: false } }];
+  await pollOnce(w.deps);
+  const claim = activeClaims()[0];
+  noteRunFinished(claim.runIds[0], "success");
+  noteRunFinished(claim.runIds[1], "no_change", "nothing to do: x");
+  await pollOnce(w.deps);
+  const fin = posts(w, "/finish").at(-1);
+  assert.equal(fin.state, "succeeded");
+  assert.equal(fin.result.readyToShip, true);
+});

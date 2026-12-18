@@ -2,6 +2,7 @@
 // kills nor orphans it. Each run works in its own worktree, and every run-scoped host call carries its run id. At most
 // `concurrency()` runs execute at once; the rest wait in a FIFO queue. No React and no runtime imports here: the real
 // host, core and project store are wired in by run-manager-host.ts, so node tests can load this module.
+import { NO_CHANGE_STATUS } from "./no-change.ts";
 import type { FsApi } from "./types/fs.ts";
 import { persistEnsuredDefaults } from "./defaults-save.ts";
 import { detectProjectStructureCommand, detectProjectTestCommand, detectStructureCommand, detectTestCommand } from "./environment.ts";
@@ -812,7 +813,7 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   // The lint auto-fix (or what it left for the agent) is part of the card's summary, not only the trail.
   const lintNote = stageDeps.lintSummary?.() ?? "";
   const outcome = interruptedIfLinkLost(run, interruptedIfProjectLeft(run, lintNote ? { ...finished, statusSummary: `${finished.statusSummary} ${lintNote}` } : finished));
-  log(outcome.cancelled ? "Loop cancelled." : outcome.passed ? "Loop passed." : `Loop failed: ${outcome.statusSummary}`);
+  log(outcome.cancelled ? "Loop cancelled." : outcome.passed ? "Loop passed." : runStatusCode(outcome) === NO_CHANGE_STATUS ? `Loop: ${outcome.statusSummary}` : `Loop failed: ${outcome.statusSummary}`);
   // Plan found nothing to do: Human waits for Approve close; Auto comments and closes the issue now. Never shipped.
   // A Stop or an interruption after Plan wins: nothing is closed.
   if (outcome.noChange && !outcome.cancelled && !outcome.errored && !outcome.blocked) {

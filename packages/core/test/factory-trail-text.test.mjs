@@ -21,3 +21,10 @@ test("a step comment names the round, not an attempt", () => {
   assert.match(body, /, round 2$/m);
   assert.doesNotMatch(body, /attempt/);
 });
+
+test("no-change: the run summary of a nothing-to-do run says so instead of the raw status code", async () => {
+  const { runSummaryBody } = await import("../src/issue-trail.ts");
+  const body = runSummaryBody({ process: "Factory", runId: "r1", statusCode: "no_change", statusSummary: "nothing to do: Already fixed.", steps: [], changedFiles: null, durationSeconds: 3, costUsd: 0 });
+  assert.match(body, /run summary\*\* — nothing to do/);
+  assert.doesNotMatch(body, /no_change/);
+});

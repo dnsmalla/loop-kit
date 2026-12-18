@@ -69,12 +69,13 @@ export function finishStateFor(statusCodes: readonly string[]): "succeeded" | "f
   // A run held for a person's review is waiting, not broken. The phone has no "waiting" state, so it gets the
   // non-failure one that tells it to look again (never "succeeded": nothing is ready to ship until a person approves).
   if (statusCodes.some((s) => s === "awaiting_review")) return "interrupted";
-  return statusCodes.every((s) => s === "success") ? "succeeded" : "failed";
+  // A run Plan ended with nothing to do is done, not failed: the issue was answered (and closed or held for a person).
+  return statusCodes.every((s) => s === "success" || s === "no_change") ? "succeeded" : "failed";
 }
 
 /** The result a finished command carries: the card is ready to ship, and nothing was shipped from the phone. */
-export function finishResult(state: "succeeded" | "failed" | "interrupted", statusSummary = ""): Record<string, unknown> {
-  if (state !== "succeeded") return { readyToShip: false, shipped: false, summary: statusSummary.slice(0, 500) };
+export function finishResult(state: "succeeded" | "failed" | "interrupted", statusSummary = "", nothingToShip = false): Record<string, unknown> {
+  if (state !== "succeeded" || nothingToShip) return { readyToShip: false, shipped: false, summary: statusSummary.slice(0, 500) };
   return { readyToShip: true, shipped: false };
 }
 
@@ -107,10 +108,12 @@ async function finishClaim(deps: BusRunnerDeps, claim: Claim, live: readonly { r
   const statuses = mine.filter((f): f is Finished => f !== null).map((f) => f.statusCode);
   const state = expired && !done ? "interrupted" : finishStateFor(statuses);
   const summary = mine.filter((f): f is Finished => f !== null).map((f) => f.statusSummary).filter(Boolean).join("; ");
-  const r = await post(deps, `/bus/commands/${claim.command.id}/finish`, { claimToken: claim.token, state, result: finishResult(state, summary) });
+  // Every run ended with nothing to do: succeeded, but there is nothing to ship.
+  const nothingToShip = statuses.length > 0 && statuses.every((code) => code === "no_change");
+  const r = await post(deps, `/bus/commands/${claim.command.id}/finish`, { claimToken: claim.token, state, result: finishResult(state, summary, nothingToShip) });
   // 200 = finished; 409 LEASE_LOST = the lease or the command is gone, so nothing is left to report.
   if (r.status === 200 || r.status === 409) {
-    if (r.status === 409 && state === "succeeded") {
+    if (r.status === 409 && state === "succeeded" && !nothingToShip) {
       const leaseLost = (r.body as { error?: { code?: string } } | null)?.error?.code === "LEASE_LOST";
       deps.notice?.(leaseLost ? "The phone command timed out, the run finished: Ready to ship." : "The phone command is no longer active; the run finished.");
     }
