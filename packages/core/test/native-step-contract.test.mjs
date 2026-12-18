@@ -207,6 +207,14 @@ test("test-gap-writer: the plan mode's Covered line names its step before the pa
   assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: "Covered: T3 src/missing.py — x", exists })), "Covered names src/missing.py but that file does not exist");
 });
 
+test("test-gap-writer: a Covered line written as a list item is still read", async () => {
+  const exists = async (p) => p === "src/a.py";
+  for (const reply of ["- Covered: none — src/a.py already has tests", "* Covered: src/a.py — x", "+ **Covered:** src/a.py — x", "1. Covered: src/a.py — x", "  2) Covered: none — x"]) {
+    assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists })), null, reply);
+  }
+  assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: "- Covered: src/missing.py — x", exists })), "Covered names src/missing.py but that file does not exist");
+});
+
 test("test-gap-writer: a Covered line set in bold or code is still read; the prompt's example quoted back is not", async () => {
   const exists = async (p) => p === "src/a.py";
   for (const reply of ["`Covered: T2 src/a.py — totals`", "**Covered: T2 src/a.py — totals.**", "**Covered:** T2 src/a.py — totals", "__Covered:__ none — T2 trivial"]) {
