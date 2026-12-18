@@ -94,6 +94,14 @@ test("no-change: a failed comment means no close is tried", async () => {
   assert.equal(r.line, "Could not comment on the issue, so it was not closed.");
 });
 
+test("no-change: a retried close with commented: true posts no comment and still closes", async () => {
+  const { closeNoChangeIssue } = await noChange();
+  const { calls, deps } = fakeDeps();
+  const r = await closeNoChangeIssue(deps, target, "x", { commented: true });
+  assert.deepEqual(calls.map(([p]) => p), ["/kb/issues/close"]);
+  assert.deepEqual({ commented: r.commented, closed: r.closed }, { commented: true, closed: true });
+});
+
 const stepsNeeded = () => import("../src/no-change.ts").then((m) => m.parseStepsNeeded);
 const withSteps = (lines) => `# Plan\n\nsome plan text\n\n## Steps needed\n${lines}\n`;
 

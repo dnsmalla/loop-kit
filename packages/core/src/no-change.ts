@@ -89,9 +89,10 @@ export function noChangeCommentBody(finding: string): string {
   return `**Factory found that no change is needed.**\n\n\`\`\`text\n${finding.replace(/`{3,}/g, "'''")}\n\`\`\``;
 }
 
-/** Comments the finding, then closes the issue when allowed. Never throws; `line` is the run-log sentence. */
-export async function closeNoChangeIssue(d: TrailDeps, target: IssueTarget, finding: string): Promise<{ commented: boolean; closed: boolean; line: string }> {
-  const commented = await postIssueComment(d, target, noChangeCommentBody(finding)).catch(() => false);
+/** Comments the finding, then closes the issue when allowed. Never throws; `line` is the run-log sentence. `commented: true`
+ *  skips the comment: an earlier attempt already posted it, and a retried close must not post it twice. */
+export async function closeNoChangeIssue(d: TrailDeps, target: IssueTarget, finding: string, opts: { commented?: boolean } = {}): Promise<{ commented: boolean; closed: boolean; line: string }> {
+  const commented = opts.commented === true || await postIssueComment(d, target, noChangeCommentBody(finding)).catch(() => false);
   if (!commented) return { commented, closed: false, line: "Could not comment on the issue, so it was not closed." };
   if (!d.allowed(target.provider, "closeIssue")) return { commented, closed: false, line: "Commented on the issue; closing is off in Settings → Repositories." };
   const res = await d.request("/kb/issues/close", { provider: target.provider, repo: target.repo, number: target.number }).catch(() => null);
