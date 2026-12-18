@@ -2034,9 +2034,10 @@ test("in-step checks: a transient poll error is retried, a check that cannot sta
 
 const NO_CHANGE_PLAN = "## What I found\n\nAlready fixed in `a.sh:3`.\n\nVerdict: no-change\n";
 const planStep = () => stage({ id: "factory/plan", name: "Plan", kind: "skill", command: null, skillId: "skills/writing-plans", runOnce: true });
-const planRun = async ({ planText, changedPaths, factory = true }) => {
+const planRun = async ({ planText, changedPaths, factory = true, worktreeChanges = [] }) => {
   const { core } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths, createdPaths: [] });
-  const { ctx } = ctxOf({ core, fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": planText }).fs });
+  const { host } = fakeHost({ loop_changed_paths: (args) => (args?.sinceBase ? worktreeChanges : []) });
+  const { ctx } = ctxOf({ core, host, fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": planText }).fs });
   const plan = planStep();
   const loop = factory ? loopOf([plan, stage({ id: "v", command: "make test" })]) : { ...loopOf([plan]), defaultKey: "regression" };
   const deps = createStageDeps(ctx, loop);
@@ -2052,4 +2053,10 @@ test("no-change: a Plan that also changed code, a normal plan, or a non-Factory 
   assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: ["src/a.sh"] }), null);
   assert.equal(await planRun({ planText: "## Steps\n\n1. Do it.\n", changedPaths: [] }), null);
   assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: [], factory: false }), null);
+});
+
+test("no-change: a worktree that already holds code changes (Resume, Run again) is not no-change", async () => {
+  assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: [], worktreeChanges: ["src/a.sh"] }), null);
+  assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: [], worktreeChanges: [".factory/PLAN.md"] }), "Already fixed in `a.sh:3`.");
+  assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: [], worktreeChanges: null }), null, "unknown changes: not accepted");
 });

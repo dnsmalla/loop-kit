@@ -1371,3 +1371,20 @@ test("no-change: the summary takes the finding's first line, at most 120 charact
   }));
   assert.equal(out.statusSummary, `nothing to do: ${"y".repeat(120)}`);
 });
+
+test("re-verify: an early pass (endAfter) still runs the checks a previous writer left owed", async () => {
+  const calls = [];
+  const gaps = stage("gaps", "Test gaps", { kind: "skill", severity: "advisory" });
+  const docs = stage("docs", "Doc review", { kind: "skill", severity: "advisory" });
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, gaps, docs]), base({
+    async runStage(s) { calls.push(s.id); return { ok: true, output: "", changedPaths: s.id === "docs" ? [] : ["a"] }; },
+    repair: noRepair, reverifyAfterWrites: true,
+    endAfter: async (s) => s.id === "docs",
+  }));
+  assert.equal(out.passed, true);
+  assert.deepEqual(calls, ["impl", "v", "gaps", "docs", "v"]);
+});
+
+test("no-change: a cancelled run is aborted, not no_change", () => {
+  assert.equal(runStatusCode({ passed: false, noChange: "x", cancelled: true }), "aborted");
+});

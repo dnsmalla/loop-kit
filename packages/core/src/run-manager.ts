@@ -110,9 +110,10 @@ export interface RunManagerDeps {
   /** The run's record was just written: the Factory opens its draft MR (or records why not). Returns a log line. */
   /**
    * Factory: comment Plan's no-change finding on the run's issue and close it (Auto at the run's end; Human on Approve
-   * close). Returns the run-log line, "" when the work item is not an issue.
+   * close). `line` is the run-log line ("" when the work item is not an issue); `done` is false when the comment, or an
+   * allowed close, did not go through, so a held run stays held for another try.
    */
-  closeNoChange?(e: { runId: string; projectRoot: string; item: RunItem; finding: string }): Promise<string>;
+  closeNoChange?(e: { runId: string; projectRoot: string; item: RunItem; finding: string }): Promise<{ line: string; done: boolean }>;
   autoShip?(e: { runId: string; projectRoot: string; mode: RunMode; item: RunItem; info: WorktreeInfo; entry: { id: string; startedAt: string }; statusCode: string; needsDecision: boolean; failedStage: LoopStage | null; runPrefix: string; /** The loop that ran, when it is not the Factory (names the MR text). */ processName?: string; /** The loop's previous MR, when its branch restarted after it merged. */ mergedMr?: string | null; /** Step reviews a person still has to look at (runner's stepReviewNote), shown at the top of the MR. */ stepReviewNote?: string; /** Set by Approve: the kind the run was held as, so the MR label matches it whatever the loop config says now. */ kind?: AutoShipKind }): Promise<string>;
   /**
    * A finished run's record was written (or held): the Factory bus runner reports it to the phone, and the issue trail
@@ -813,11 +814,12 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   const outcome = interruptedIfLinkLost(run, interruptedIfProjectLeft(run, lintNote ? { ...finished, statusSummary: `${finished.statusSummary} ${lintNote}` } : finished));
   log(outcome.cancelled ? "Loop cancelled." : outcome.passed ? "Loop passed." : `Loop failed: ${outcome.statusSummary}`);
   // Plan found nothing to do: Human waits for Approve close; Auto comments and closes the issue now. Never shipped.
-  if (outcome.noChange) {
+  // A Stop or an interruption after Plan wins: nothing is closed.
+  if (outcome.noChange && !outcome.cancelled && !outcome.errored && !outcome.blocked) {
     if (reviewModeOf(config) === "human") return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
     const finding = outcome.noChange;
     const line = d.closeNoChange
-      ? await d.closeNoChange({ runId: run.live.runId, projectRoot: run.live.projectRoot, item: run.item, finding }).catch((e: unknown) => `The issue could not be closed: ${e instanceof Error ? e.message : String(e)}`)
+      ? (await d.closeNoChange({ runId: run.live.runId, projectRoot: run.live.projectRoot, item: run.item, finding }).catch((e: unknown) => ({ line: `The issue could not be closed: ${e instanceof Error ? e.message : String(e)}`, done: false }))).line
       : "";
     if (line) log(line);
     return { loop, info, config, outcome: line ? { ...outcome, statusSummary: `${outcome.statusSummary} ${line}` } : outcome };
@@ -893,11 +895,11 @@ export async function closeHeldRun(projectRoot: string, item: RunItem, facts: { 
   if (closingHeld.has(facts.runId)) return "Already closing this issue.";
   closingHeld.add(facts.runId);
   try {
-    const line = await d.closeNoChange({ runId: facts.runId, projectRoot, item, finding: facts.awaitingClose.finding })
-      .catch((e: unknown) => `The issue could not be closed: ${e instanceof Error ? e.message : String(e)}`);
-    // The card leaves "Needs you" once the record says the close ran; a failed record write keeps it there to retry.
-    await setRunRecordIssueClosed(d.fsFor(projectRoot), facts.entry, line || "Approved: no issue to close.", d.now()).catch(() => false);
-    return line;
+    const r = await d.closeNoChange({ runId: facts.runId, projectRoot, item, finding: facts.awaitingClose.finding })
+      .catch((e: unknown) => ({ line: `The issue could not be closed: ${e instanceof Error ? e.message : String(e)}`, done: false }));
+    // The card leaves "Needs you" only once the close went through and the record says so; otherwise it stays to retry.
+    if (r.done) await setRunRecordIssueClosed(d.fsFor(projectRoot), facts.entry, r.line || "Approved: no issue to close.", d.now()).catch(() => false);
+    return r.line;
   } finally {
     closingHeld.delete(facts.runId);
   }

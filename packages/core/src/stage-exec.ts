@@ -1107,9 +1107,11 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
       ctx.log(`$ ${s.name}`);
       ctx.log(r.output);
       ctx.log("");
-      // A Plan that answered no-change ends the run; one that also changed code is a normal plan.
+      // A Plan that answered no-change ends the run, but only when the run holds no code change at all: not from Plan,
+      // and not left in a reused worktree by an earlier Implement (Resume, Run again). Unknown changes count as changes.
       if (r.ok && isFactoryLoop(loop) && factoryRole(s) === "plan" && (r.changedPaths ?? []).every((p) => p.startsWith(".factory/"))) {
-        halt.noChange = parseNoChange(await readRunFile(ctx, PLAN_FILE) ?? "") ?? undefined;
+        const finding = parseNoChange(await readRunFile(ctx, PLAN_FILE) ?? "");
+        if (finding && changesCode(await runChangesNow(ctx)) === false) halt.noChange = finding;
       }
       return r;
     },

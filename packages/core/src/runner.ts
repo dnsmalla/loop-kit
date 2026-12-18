@@ -530,6 +530,11 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       // nothing, so there is nothing for the remaining stages to check). The run stays ONE loop, so a step that does
       // go on keeps its Verify loopback and its review order.
       if (result.ok && deps.endAfter && (await deps.endAfter(stage))) {
+        // Files an earlier step wrote are checked before the run may pass.
+        if (owed) {
+          const failedAgain = await payOwedChecks();
+          if (failedAgain) { trigger = failedAgain; break; }
+        }
         iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
         return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: `passed after ${iterationsUsed} iteration${plural(iterationsUsed)}` };
       }
@@ -776,10 +781,10 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
 export function runStatusCode(o: Pick<LoopRunOutcome, "passed" | "cancelled" | "blocked" | "errored" | "stoppedAtLimit" | "noChange"> & { awaitingReview?: boolean }): string {
   // Held for a person: checked first so no later code mistakes the run for success and ships it.
   if (o.awaitingReview) return "awaiting_review";
-  if (o.noChange) return NO_CHANGE_STATUS;
   if (o.blocked) return "blocked.repair_out_of_scope";
   if (o.errored) return "error";
   if (o.cancelled) return "aborted";
+  if (o.noChange) return NO_CHANGE_STATUS;
   if (o.stoppedAtLimit) return LOOPBACK_STOPPED_CODE;
   return o.passed ? "success" : "failed";
 }
