@@ -8,7 +8,8 @@ import { detectProjectStructureCommand, detectProjectTestCommand, detectStructur
 import { configFor, factoryRole, factoryVerifyProblem, isFactoryLoop, needsDecisionSummary, taskMarkdown, withDetectedStructure, withDetectedVerify, type RunMode } from "./factory.ts";
 import { missingSkillsRefusal } from "./required-skills.ts";
 import { TEMPLATE_FILE, applyTemplate, droppedMessage, formatFactoryTemplate, parseFactoryTemplate, readTemplateFile, sameLoop, templateFromLoop, templateProblemMessage, upgradeOldDefault, writeTemplateIfMissing, type FactoryTemplate } from "./factory-template.ts";
-import { appendRunRecord, iterationRecordsWithScores, type LoopRunIndexEntry } from "./history.ts";
+import { appendRunRecord, iterationRecordsWithScores, setRunRecordIssueClosed, type LoopRunIndexEntry } from "./history.ts";
+import { reviewModeOf } from "./review.ts";
 import { clampIterations, type LoopDefinition, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { copyReadiness } from "./readiness-copy.ts";
 import { LINK_LOST_SUMMARY, readPending, takeInterrupted, writePending, type PendingRecord } from "./pending-records.ts";
@@ -107,6 +108,11 @@ export interface RunManagerDeps {
   /** A stage finished (passed or failed): the Factory posts its step comment on the run's issue. */
   onStageResult?(e: { runId: string; projectRoot: string; mode: RunMode; item: RunItem; stage: LoopStage; ok: boolean; iteration: number; runPrefix: string }): void;
   /** The run's record was just written: the Factory opens its draft MR (or records why not). Returns a log line. */
+  /**
+   * Factory: comment Plan's no-change finding on the run's issue and close it (Auto at the run's end; Human on Approve
+   * close). Returns the run-log line, "" when the work item is not an issue.
+   */
+  closeNoChange?(e: { runId: string; projectRoot: string; item: RunItem; finding: string }): Promise<string>;
   autoShip?(e: { runId: string; projectRoot: string; mode: RunMode; item: RunItem; info: WorktreeInfo; entry: { id: string; startedAt: string }; statusCode: string; needsDecision: boolean; failedStage: LoopStage | null; runPrefix: string; /** The loop that ran, when it is not the Factory (names the MR text). */ processName?: string; /** The loop's previous MR, when its branch restarted after it merged. */ mergedMr?: string | null; /** Step reviews a person still has to look at (runner's stepReviewNote), shown at the top of the MR. */ stepReviewNote?: string; /** Set by Approve: the kind the run was held as, so the MR label matches it whatever the loop config says now. */ kind?: AutoShipKind }): Promise<string>;
   /**
    * A finished run's record was written (or held): the Factory bus runner reports it to the phone, and the issue trail
@@ -806,6 +812,16 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   const lintNote = stageDeps.lintSummary?.() ?? "";
   const outcome = interruptedIfLinkLost(run, interruptedIfProjectLeft(run, lintNote ? { ...finished, statusSummary: `${finished.statusSummary} ${lintNote}` } : finished));
   log(outcome.cancelled ? "Loop cancelled." : outcome.passed ? "Loop passed." : `Loop failed: ${outcome.statusSummary}`);
+  // Plan found nothing to do: Human waits for Approve close; Auto comments and closes the issue now. Never shipped.
+  if (outcome.noChange) {
+    if (reviewModeOf(config) === "human") return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
+    const finding = outcome.noChange;
+    const line = d.closeNoChange
+      ? await d.closeNoChange({ runId: run.live.runId, projectRoot: run.live.projectRoot, item: run.item, finding }).catch((e: unknown) => `The issue could not be closed: ${e instanceof Error ? e.message : String(e)}`)
+      : "";
+    if (line) log(line);
+    return { loop, info, config, outcome: line ? { ...outcome, statusSummary: `${outcome.statusSummary} ${line}` } : outcome };
+  }
   // Human review mode: a finished run that would auto-ship waits for a person instead. runStatusCode reads the flag.
   const held = holdsForHuman(config, { mode: run.live.mode, statusCode: runStatusCode(outcome), needsDecision: needsDecisionSummary(outcome) !== null, failedRole: outcome.failedStage ? factoryRole(outcome.failedStage) : null });
   if (held) return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
@@ -860,6 +876,31 @@ export async function shipHeldRun(projectRoot: string, item: RunItem, facts: { r
   return d.autoShip({ runId: facts.runId, projectRoot, mode: "full", item, info, entry: facts.entry, statusCode: facts.awaiting.held, needsDecision: false, failedStage: null, kind: facts.awaiting.kind, runPrefix: repoPrefixFor(projectRoot, info.worktree), ...(facts.awaiting.stepReviewNote ? { stepReviewNote: facts.awaiting.stepReviewNote } : {}), ...(facts.processName ? { processName: facts.processName } : {}), ...(facts.mergedMr ? { mergedMr: facts.mergedMr } : {}) })
       .catch((e: unknown) => `MR not opened: ${e instanceof Error ? e.message : String(e)}`)
       .finally(() => { shippingHeld.delete(facts.runId); });
+}
+
+/** Runs whose Approve close is running right now. */
+const closingHeld = new Set<string>();
+
+/**
+ * Approve close on a Human-mode run that Plan ended with no-change: comments the finding on the issue and closes it
+ * through `closeNoChange`, then marks the record. A stale card (no longer awaiting, or already closed) is refused, and a
+ * second click while the first runs is ignored. Returns the run-log line.
+ */
+export async function closeHeldRun(projectRoot: string, item: RunItem, facts: { runId: string; entry: { id: string; startedAt: string }; statusCode?: string; issueClosed?: { line: string; at: string } | null; awaitingClose: { finding: string } }): Promise<string> {
+  const d = requireDeps();
+  if (!d.closeNoChange) return "";
+  if ((facts.statusCode !== undefined && facts.statusCode !== "awaiting_review") || facts.issueClosed) return "Not closed: this run is no longer waiting for review.";
+  if (closingHeld.has(facts.runId)) return "Already closing this issue.";
+  closingHeld.add(facts.runId);
+  try {
+    const line = await d.closeNoChange({ runId: facts.runId, projectRoot, item, finding: facts.awaitingClose.finding })
+      .catch((e: unknown) => `The issue could not be closed: ${e instanceof Error ? e.message : String(e)}`);
+    // The card leaves "Needs you" once the record says the close ran; a failed record write keeps it there to retry.
+    await setRunRecordIssueClosed(d.fsFor(projectRoot), facts.entry, line || "Approved: no issue to close.", d.now()).catch(() => false);
+    return line;
+  } finally {
+    closingHeld.delete(facts.runId);
+  }
 }
 
 /** The worktree of an earlier run (Resume, continue, sendBack), or null when it was removed. */
@@ -928,6 +969,7 @@ async function saveRecord(d: RunManagerDeps, run: ManagedRun, fs: FsApi, f: Fini
     workItem: { source: item.source, id: item.id, title: item.title },
     worktree: { runId: live.runId, branch: f.info.branch, baseCommit: f.info.baseCommit, repo: f.info.repo },
     ...awaitingFact(f.outcome, live.mode),
+    ...(f.outcome.noChange && f.outcome.awaitingReview ? { awaitingClose: { finding: f.outcome.noChange } } : {}),
     ship: null, needsDecision: needsDecisionSummary(f.outcome), diffSummary, costUsd: f.outcome.costUsd ?? stages.reduce((n, st) => n + (st.costUsd ?? 0), 0),
   };
   const copy = live.mode === "full" || live.mode === "intakeOnly";

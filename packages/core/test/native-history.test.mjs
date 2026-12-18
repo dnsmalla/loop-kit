@@ -225,3 +225,15 @@ test("an index read that fails for a reason other than not found is rethrown, no
   await assert.rejects(h.appendRunRecord(fs, ENTRY, { id: "r1" }), /permission denied/);
   assert.equal(reads, 1);
 });
+
+test("no-change: a held close and a done close round-trip through the run record", async () => {
+  const fs = journalFs();
+  await h.appendRunRecord(fs, factoryEntry, { ...factoryEntry, awaitingClose: { finding: "Already fixed." } });
+  const held = h.decodeFactoryFields(await h.loadRunRecord(fs, "r1", factoryEntry.startedAt));
+  assert.deepEqual(held.awaitingClose, { finding: "Already fixed." });
+  assert.equal(held.issueClosed, undefined);
+  assert.equal(await h.setRunRecordIssueClosed(fs, factoryEntry, "Issue closed with Factory's finding.", new Date("2026-11-09T11:00:00Z")), true);
+  const done = h.decodeFactoryFields(await h.loadRunRecord(fs, "r1", factoryEntry.startedAt));
+  assert.deepEqual(done.issueClosed, { line: "Issue closed with Factory's finding.", at: "2026-11-09T11:00:00.000Z" });
+  assert.deepEqual(done.awaitingClose, { finding: "Already fixed." }, "the finding stays for the card");
+});

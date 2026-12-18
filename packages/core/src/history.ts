@@ -177,6 +177,10 @@ export interface FactoryRunFields {
   diffSummary: { files: string[]; truncated: boolean; patchId: string | null } | null;
   /** The step-review warning a held record was written with (absent when none). */
   stepReviewNote?: string;
+  /** A Human-mode run that Plan ended with no-change: the finding, waiting for Approve close. */
+  awaitingClose?: { finding: string };
+  /** Set once Approve close ran: its run-log line and when. */
+  issueClosed?: { line: string; at: string };
 }
 
 
@@ -201,7 +205,9 @@ export function decodeFactoryFields(record: Record<string, unknown> | null): Fac
     : null;
   // The Ship panel reopened from any record carries the same step-review warning the MR did (held or not).
   const stepReviewNote = recordStepReviewNote(record);
-  return { workItem, worktree, ship, needsDecision: typeof r.needsDecision === "string" ? r.needsDecision : null, diffSummary, ...(stepReviewNote ? { stepReviewNote } : {}) };
+  const ac = isRecord(r.awaitingClose) && typeof r.awaitingClose.finding === "string" ? { finding: r.awaitingClose.finding } : null;
+  const ic = isRecord(r.issueClosed) && typeof r.issueClosed.line === "string" && typeof r.issueClosed.at === "string" ? { line: r.issueClosed.line, at: r.issueClosed.at } : null;
+  return { workItem, worktree, ship, needsDecision: typeof r.needsDecision === "string" ? r.needsDecision : null, diffSummary, ...(stepReviewNote ? { stepReviewNote } : {}), ...(ac ? { awaitingClose: ac } : {}), ...(ic ? { issueClosed: ic } : {}) };
 }
 
 /** Merges `fields` into an existing run record. False when the record is missing or unreadable (nothing is created). */
@@ -226,6 +232,11 @@ async function setRunRecordFields(fs: Pick<FsApi, "read" | "write">, entry: Pick
 /** Records a Ship result on an existing run record. False when the record is missing or unreadable (nothing is created). */
 export function setRunRecordShip(fs: Pick<FsApi, "read" | "write">, entry: Pick<LoopRunIndexEntry, "id" | "startedAt">, ship: NonNullable<FactoryRunFields["ship"]>): Promise<boolean> {
   return setRunRecordFields(fs, entry, { ship });
+}
+
+/** Records that Approve close ran on a held no-change run. False when the record is missing or unreadable. */
+export function setRunRecordIssueClosed(fs: Pick<FsApi, "read" | "write">, entry: Pick<LoopRunIndexEntry, "id" | "startedAt">, line: string, at: Date): Promise<boolean> {
+  return setRunRecordFields(fs, entry, { issueClosed: { line: line.slice(0, 300), at: at.toISOString() } });
 }
 
 /** Records why a finished Factory run did not open its draft MR by itself, so its card can say so. */
