@@ -534,6 +534,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       const finding = result.ok ? deps.planNoChange?.() ?? null : null;
       if (finding) {
         iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+        // A Stop after Plan's finding must not let the caller comment on and close the issue.
+        if (deps.isCancelled?.()) return cancelledOutcome();
         const first = cutCodePoints(finding.split(/\r?\n/, 1)[0]!, 120);
         return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: `nothing to do: ${first}`, planNoChange: finding };
       }

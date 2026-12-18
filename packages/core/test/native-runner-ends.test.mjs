@@ -119,3 +119,14 @@ test("the nothing-to-do summary cuts its first line at 120 characters without sp
   assert.equal(out.statusSummary, `nothing to do: ${"a".repeat(119)}😀`);
   assert.doesNotThrow(() => encodeURIComponent(out.statusSummary));
 });
+
+test("a Stop just after Plan's no-change finding ends the run as cancelled, not as nothing to do", async () => {
+  let cancelled = false;
+  const out = await runNativeLoop(cfg([stage("a", "A")]), {
+    isCancelled: () => cancelled,
+    async runStage() { cancelled = true; return { ok: true, output: "" }; }, planNoChange: () => "Already fixed.",
+    async repair() { throw new Error("no repair"); }, log() {},
+  });
+  assert.equal(out.cancelled, true);
+  assert.equal(out.planNoChange, undefined);
+});
