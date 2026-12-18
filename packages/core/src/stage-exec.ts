@@ -999,10 +999,13 @@ async function changedSinceTree(ctx: StageExecContext, tree: string): Promise<st
 }
 
 /** The runner deps that execute stages for one run. Each call has its own halt state. */
-export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pick<RunnerDeps, "runStage" | "repair" | "halt" | "haltIsError" | "snapshotBefore" | "reviewStep" | "noteUnresolvedReview" | "codeChanged" | "baselineCheck" | "gateLoopback" | "reverifyAfterWrites" | "reviewsGroup"> & { recordFindings(stage: LoopStage, entry: FindingsEntry): Promise<void>; /** The lint line(s) for the run card; empty when no lint was involved. */ lintSummary?(): string } {
+export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pick<RunnerDeps, "runStage" | "repair" | "halt" | "haltIsError" | "snapshotBefore" | "reviewStep" | "noteUnresolvedReview" | "codeChanged" | "baselineCheck" | "gateLoopback" | "reverifyAfterWrites" | "reviewsGroup" | "endAfter"> & { recordFindings(stage: LoopStage, entry: FindingsEntry): Promise<void>; /** The lint line(s) for the run card; empty when no lint was involved. */ lintSummary?(): string } {
   const halt: HaltState = { reason: null, isError: false };
+  // For the Factory's "no change needed" ending: the run planned, Implement answered once, and nothing sent it back.
+  const first = { planned: false, sentBack: false, implementSaid: "", ended: false };
   return {
     async runStage(s, prior, loopback) {
+      if (loopback) first.sentBack = true;
       let r: StageRunResult;
       try {
         r = judgeLint(halt, s, await runOneStage(ctx, s, loop, prior, halt, loopback));
@@ -1015,6 +1018,8 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
       ctx.log(`$ ${s.name}`);
       ctx.log(r.output);
       ctx.log("");
+      if (r.ok && factoryRole(s) === "plan") first.planned = true;
+      if (r.ok && factoryRole(s) === "implement") first.implementSaid = r.output;
       return r;
     },
     repair: (s, output, attempt, opts) => repairStage(ctx, s, output, attempt, loop, halt, opts),
@@ -1053,6 +1058,20 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
       lintSummary: () => (halt.lintNotes ?? []).join(" "),
       // The final Review reads the whole change and, through its blocking gate, sends findings back to Implement via the
       // plan; a review of Implement alone cost one more review agent per round for the same verdict.
+      // A planned run whose first Implement changed no code and whose checks pass has nothing to test, document or
+      // review: it ends here as passed, with the agent's reason, instead of letting later steps find work to do.
+      endAfter: async (s: LoopStage) => {
+        if (first.ended || factoryRole(s) !== "verify" || !first.planned || first.sentBack) return false;
+        first.ended = true;
+        // A blocking check a person put after Verify still has to run, so the run goes on.
+        const after = loop.config.stages.filter((x) => x.enabled && x.order > s.order && x.severity === "blocking" && !["review", "reviewGate"].includes(factoryRole(x) ?? ""));
+        if (after.length > 0) return false;
+        if (await changesCode(halt.baselineTree ? await changedSinceTree(ctx, halt.baselineTree) : await runChangesNow(ctx)) !== false) return false;
+        // The first sentence-like line of the agent's reply, markdown marks and control characters removed.
+        const reason = first.implementSaid.split("\n").map((l) => l.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/^\s*(?:#+|[-*>]|\d+\.)\s*/, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim())
+          .find((l) => l.length >= 12 && !l.startsWith("changed:")) ?? "";
+        return `No change needed: ${reason.length > 240 ? `${reason.slice(0, 239)}…` : reason || "Implement changed no code and the checks pass."}`;
+      },
       reviewsGroup: (head: LoopStage) => !(factoryRole(head) === "implement" && loop.config.stages.some((r) => r.enabled && factoryRole(r) === "review")
         && loop.config.stages.some((g) => g.enabled && g.severity === "blocking" && factoryRole(g) === "reviewGate")),
     } : {}),

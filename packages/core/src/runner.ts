@@ -46,8 +46,8 @@ export type ProgressEvent =
   | { type: "loopback"; stage: LoopStage; round: number; maxRounds: number; reason: "tests" | "review" }
   | { type: "paused"; paused: boolean };
 export interface RunnerDeps {
-  /** Asked after each passed stage: true ends the run as passed without running the remaining stages. */
-  endAfter?(stage: LoopStage): Promise<boolean>;
+  /** Asked after each passed stage: true ends the run as passed without running the remaining stages; a string does too, as the run's summary. */
+  endAfter?(stage: LoopStage): Promise<boolean | string>;
   /** Execute one stage once. `prior` is every outcome so far (including earlier iterations). Throws for an unsupported kind. */
   runStage(stage: LoopStage, prior: readonly StageOutcome[], loopback?: LoopbackContext): Promise<StageRunResult>;
   /** Persist one round's findings (.factory/FINDINGS.md) so the person can read every round; a Factory review also goes into the plan. */
@@ -163,6 +163,8 @@ export interface LoopRunOutcome {
   stoppedAtLimit?: boolean;
   /** Set only on a stopped run: it used up its loopback rounds, or a budget ended a run that has a Verify loopback. */
   loopback?: LoopbackSummary;
+  /** Passed without changing anything, as endAfter decided (its summary says why): nothing to ship, hold or review. */
+  noChange?: boolean;
 }
 
 /** Step-review state that outlives one iteration, so a closed step is not reviewed again later in the run. */
@@ -494,9 +496,10 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       // A caller may end the run as passed right after a stage (the step driver: the agent skipped its step and wrote
       // nothing, so there is nothing for the remaining stages to check). The run stays ONE loop, so a step that does
       // go on keeps its Verify loopback and its review order.
-      if (result.ok && deps.endAfter && (await deps.endAfter(stage))) {
+      const endNow = result.ok && deps.endAfter ? await deps.endAfter(stage) : false;
+      if (endNow) {
         iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
-        return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: `passed after ${iterationsUsed} iteration${plural(iterationsUsed)}` };
+        return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: typeof endNow === "string" ? endNow : `passed after ${iterationsUsed} iteration${plural(iterationsUsed)}`, ...(typeof endNow === "string" ? { noChange: true } : {}) };
       }
       if (result.ok) undoneWrites.delete(stage.id);
       if (result.ok && runsOncePerRun(stage)) passedOnce.add(stage.id);

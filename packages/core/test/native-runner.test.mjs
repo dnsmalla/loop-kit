@@ -882,6 +882,17 @@ test("loopback: a fix round that wrote nothing while the tests still fail stops 
   assert.equal((await run(true)).passed, true, "a flaky test still gets its re-run");
 });
 
+test("endAfter may end the run as passed with its own summary", async () => {
+  const ran = [];
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, stage("gaps", "Test gaps")]), base({
+    async runStage(s) { ran.push(s.id); return { ok: true, output: "" }; }, repair: noRepair,
+    async endAfter(s) { return s.id === "v" ? "No change needed: nothing applies" : false; },
+  }));
+  assert.equal(out.passed, true);
+  assert.equal(out.statusSummary, "No change needed: nothing applies");
+  assert.deepEqual(ran, ["impl", "v"], "nothing after it runs");
+});
+
 test("loopback: with reviewsGroup false the step gets no review of its own, and a review gate's findings still go back to it", async () => {
   const gate = { ...stage("gate", "Review gate"), kind: "artifactCheck", command: null };
   let reviews = 0, gateRuns = 0;

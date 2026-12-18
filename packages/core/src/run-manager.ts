@@ -601,7 +601,8 @@ async function executeFactoryRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, 
     // the manual Ship. The board shows a held run as "Record pending" and offers no Ship or Resume for it.
     let shipLine = "";
     // A stopped run opens no MR, so there is nothing to ship and no "Opening the MR" note.
-    if (entry && d.autoShip && runStatusCode(finished.outcome) !== LOOPBACK_STOPPED_CODE) {
+    // A run that needed no change has nothing to ship: no MR, no "not shipped" comment.
+    if (entry && d.autoShip && runStatusCode(finished.outcome) !== LOOPBACK_STOPPED_CODE && !finished.outcome.noChange) {
       run.live.note = "Opening the MR";
       emit();
       const f = finished;
@@ -808,7 +809,7 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   log(outcome.cancelled ? "Loop cancelled." : outcome.passed ? "Loop passed." : `Loop failed: ${outcome.statusSummary}`);
   // Human review mode: a finished run that would auto-ship waits for a person instead. runStatusCode reads the flag.
   const held = holdsForHuman(config, { mode: run.live.mode, statusCode: runStatusCode(outcome), needsDecision: needsDecisionSummary(outcome) !== null, failedRole: outcome.failedStage ? factoryRole(outcome.failedStage) : null });
-  if (held) return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
+  if (held && !outcome.noChange) return { loop, info, config, outcome: { ...outcome, awaitingReview: true } };
   // Every other failure (tests, review, final gate, check mode, cost or time) is the warning state, not a draft MR;
   // cancel, guard block, error and an intake decision keep their own states.
   const stopped = !outcome.passed && !outcome.cancelled && !outcome.blocked && !outcome.errored && needsDecisionSummary(outcome) === null && run.live.mode !== "intakeOnly";
@@ -928,7 +929,7 @@ async function saveRecord(d: RunManagerDeps, run: ManagedRun, fs: FsApi, f: Fini
     workItem: { source: item.source, id: item.id, title: item.title },
     worktree: { runId: live.runId, branch: f.info.branch, baseCommit: f.info.baseCommit, repo: f.info.repo },
     ...awaitingFact(f.outcome, live.mode),
-    ship: null, needsDecision: needsDecisionSummary(f.outcome), diffSummary, costUsd: f.outcome.costUsd ?? stages.reduce((n, st) => n + (st.costUsd ?? 0), 0),
+    ship: null, needsDecision: needsDecisionSummary(f.outcome), diffSummary, ...(f.outcome.noChange ? { noChange: true } : {}), costUsd: f.outcome.costUsd ?? stages.reduce((n, st) => n + (st.costUsd ?? 0), 0),
   };
   const copy = live.mode === "full" || live.mode === "intakeOnly";
   const prefix = repoPrefixFor(live.projectRoot, f.info.worktree);
