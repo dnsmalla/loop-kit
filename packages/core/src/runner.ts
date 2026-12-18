@@ -2,6 +2,7 @@
 // enabled stages from the top, except a runOnce stage that already passed in this run; an advisory failure is recorded but does not gate; a blocking failure may be repaired
 // up to maxRepairsPerStage; the run ends at a repair budget, the consecutive non-improving stop, or maxIterations.
 // A stage that runs once per run (runsOncePerRun) is skipped in later iterations once it has passed.
+import { NO_CHANGE_STATUS } from "./no-change.ts";
 import { clampIterations, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { PROCESS_BY_ID, procOf } from "./processes.ts";
 import { effectiveReviewAfter } from "./review.ts";
@@ -74,6 +75,8 @@ export interface RunnerDeps {
   halt?(): string | null;
   /** True when the current halt is an agent call that failed with nothing out of scope: the Mac's `.error`, not `blocked`. */
   haltIsError?(): boolean;
+  /** Factory: the finding when the stage that just passed (Plan) answered no-change; the run then ends. Null otherwise. */
+  noChange?(): string | null;
   /**
    * Holds at a stage boundary while the user has paused the run. Resolves "ok" when resumed (or cancelled, which the
    * next check reports) and "timedOut" when the pause outlasted `timeoutSeconds` (0 = no limit) without a resume.
@@ -161,6 +164,8 @@ export interface LoopRunOutcome {
   stoppedAtLimit?: boolean;
   /** Set only on a stopped run: it used up its loopback rounds, or a budget ended a run that has a Verify loopback. */
   loopback?: LoopbackSummary;
+  /** Ended by a Plan that found no change is needed: the finding (the run's "nothing to do" state, never shipped). */
+  noChange?: string;
 }
 
 /** Step-review state that outlives one iteration, so a closed step is not reviewed again later in the run. */
@@ -510,6 +515,13 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       // A timeout is not a failure a repair can fix: a blocking stage ends the run here, with the limit named.
       // An advisory one falls through like any other advisory failure. A Stop during the stage wins over the timeout.
       if (result.timedOut && deps.isCancelled?.()) return cancelledOutcome();
+      // Plan found the work item needs no change: the run ends here as "nothing to do", with the finding.
+      const finding = result.ok ? deps.noChange?.() ?? null : null;
+      if (finding) {
+        iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+        const first = finding.split(/\r?\n/, 1)[0]!.slice(0, 120);
+        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: `nothing to do: ${first}`, noChange: finding };
+      }
       if (result.timedOut && stage.severity === "blocking") {
         iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
         return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: stage, statusSummary: `${stage.name} timed out after ${result.timeoutSecs ?? "?"} s` };
@@ -761,9 +773,10 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
  * or a pause that timed out is `aborted` (the Mac's `LoopEngineStatus.aborted`); an agent call that failed with nothing out
  * of scope is `error`; otherwise `success` or `failed`.
  */
-export function runStatusCode(o: Pick<LoopRunOutcome, "passed" | "cancelled" | "blocked" | "errored" | "stoppedAtLimit"> & { awaitingReview?: boolean }): string {
+export function runStatusCode(o: Pick<LoopRunOutcome, "passed" | "cancelled" | "blocked" | "errored" | "stoppedAtLimit" | "noChange"> & { awaitingReview?: boolean }): string {
   // Held for a person: checked first so no later code mistakes the run for success and ships it.
   if (o.awaitingReview) return "awaiting_review";
+  if (o.noChange) return NO_CHANGE_STATUS;
   if (o.blocked) return "blocked.repair_out_of_scope";
   if (o.errored) return "error";
   if (o.cancelled) return "aborted";

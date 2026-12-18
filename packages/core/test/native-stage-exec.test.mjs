@@ -2031,3 +2031,25 @@ test("in-step checks: a transient poll error is retried, a check that cannot sta
   await stopping;
   assert.equal(stopped, true);
 });
+
+const NO_CHANGE_PLAN = "## What I found\n\nAlready fixed in `a.sh:3`.\n\nVerdict: no-change\n";
+const planStep = () => stage({ id: "factory/plan", name: "Plan", kind: "skill", command: null, skillId: "skills/writing-plans", runOnce: true });
+const planRun = async ({ planText, changedPaths, factory = true }) => {
+  const { core } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths, createdPaths: [] });
+  const { ctx } = ctxOf({ core, fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": planText }).fs });
+  const plan = planStep();
+  const loop = factory ? loopOf([plan, stage({ id: "v", command: "make test" })]) : { ...loopOf([plan]), defaultKey: "regression" };
+  const deps = createStageDeps(ctx, loop);
+  await deps.runStage(plan, []);
+  return deps.noChange?.() ?? null;
+};
+
+test("no-change: a Factory Plan that ends with the verdict and wrote only .factory/ reports the finding", async () => {
+  assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: [".factory/PLAN.md"] }), "Already fixed in `a.sh:3`.");
+});
+
+test("no-change: a Plan that also changed code, a normal plan, or a non-Factory loop is not no-change", async () => {
+  assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: ["src/a.sh"] }), null);
+  assert.equal(await planRun({ planText: "## Steps\n\n1. Do it.\n", changedPaths: [] }), null);
+  assert.equal(await planRun({ planText: NO_CHANGE_PLAN, changedPaths: [], factory: false }), null);
+});

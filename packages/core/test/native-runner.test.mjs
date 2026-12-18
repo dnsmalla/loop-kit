@@ -1344,3 +1344,30 @@ test("decodeStepReviewNote keeps exactly the text stepReviewNote writes, and dro
   ];
   for (const note of damaged) assert.equal(decodeStepReviewNote(note), undefined, JSON.stringify(note));
 });
+
+test("no-change: a stage that reports no-change ends the run before the next step", async () => {
+  const calls = [];
+  let planned = false;
+  const planStage = stage("plan", "Plan", { kind: "skill", runOnce: true });
+  const out = await runNativeLoop(cfg3([planStage, code("impl", "Implement"), verify]), base({
+    async runStage(s) { calls.push(s.id); if (s.id === "plan") planned = true; return { ok: true, output: "", changedPaths: [] }; },
+    repair: noRepair,
+    noChange: () => (planned ? "Already fixed in a.ts:3" : null),
+  }));
+  assert.deepEqual(calls, ["plan"]);
+  assert.equal(out.noChange, "Already fixed in a.ts:3");
+  assert.equal(out.passed, false);
+  assert.equal(out.failedStage, null);
+  assert.equal(out.statusSummary, "nothing to do: Already fixed in a.ts:3");
+  assert.equal(runStatusCode(out), "no_change");
+});
+
+test("no-change: the summary takes the finding's first line, at most 120 characters", async () => {
+  const planStage = stage("plan", "Plan", { kind: "skill", runOnce: true });
+  const out = await runNativeLoop(cfg3([planStage, verify]), base({
+    async runStage() { return { ok: true, output: "", changedPaths: [] }; },
+    repair: noRepair,
+    noChange: () => `${"y".repeat(200)}\nsecond line`,
+  }));
+  assert.equal(out.statusSummary, `nothing to do: ${"y".repeat(120)}`);
+});

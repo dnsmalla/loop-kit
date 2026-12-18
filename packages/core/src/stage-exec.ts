@@ -2,6 +2,7 @@
 // Loop screen and the factory run manager, so it closes over nothing: every host call, core call, file read and log
 // line goes through the StageExecContext. Host commands the host scopes by run carry the run id, so a run keeps
 // working in its own worktree after the user opens another project.
+import { parseNoChange } from "./no-change.ts";
 import { ensureDir, hostErrorCode } from "./kit/host-error.ts";
 import { isRecord } from "./kit/decode.ts";
 import { parentOf } from "./kit/paths.ts";
@@ -97,6 +98,8 @@ export interface HaltState {
    *  without loopback), added to by its fix rounds. Those rounds may edit them; they are untracked by then, so the
    *  snapshot before the call would otherwise count them as the user's own edits. Another step's files stay guarded. */
   createdTestsByStage?: Map<string, Set<string>>;
+  /** Factory only: Plan's finding when it answered no-change (the run then ends as "nothing to do"). */
+  noChange?: string;
 }
 
 type ShellRun = { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; cancelled?: boolean };
@@ -1088,7 +1091,7 @@ async function changedSinceTree(ctx: StageExecContext, tree: string): Promise<st
 }
 
 /** The runner deps that execute stages for one run. Each call has its own halt state. */
-export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pick<RunnerDeps, "runStage" | "repair" | "halt" | "haltIsError" | "snapshotBefore" | "reviewStep" | "noteUnresolvedReview" | "codeChanged" | "baselineCheck" | "gateLoopback" | "reverifyAfterWrites"> & { recordFindings(stage: LoopStage, entry: FindingsEntry): Promise<void>; /** The lint line(s) for the run card; empty when no lint was involved. */ lintSummary?(): string } {
+export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pick<RunnerDeps, "runStage" | "repair" | "halt" | "haltIsError" | "noChange" | "snapshotBefore" | "reviewStep" | "noteUnresolvedReview" | "codeChanged" | "baselineCheck" | "gateLoopback" | "reverifyAfterWrites"> & { recordFindings(stage: LoopStage, entry: FindingsEntry): Promise<void>; /** The lint line(s) for the run card; empty when no lint was involved. */ lintSummary?(): string } {
   const halt: HaltState = { reason: null, isError: false };
   return {
     async runStage(s, prior, loopback) {
@@ -1104,9 +1107,14 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
       ctx.log(`$ ${s.name}`);
       ctx.log(r.output);
       ctx.log("");
+      // A Plan that answered no-change ends the run; one that also changed code is a normal plan.
+      if (r.ok && isFactoryLoop(loop) && factoryRole(s) === "plan" && (r.changedPaths ?? []).every((p) => p.startsWith(".factory/"))) {
+        halt.noChange = parseNoChange(await readRunFile(ctx, PLAN_FILE) ?? "") ?? undefined;
+      }
       return r;
     },
     repair: (s, output, attempt, opts) => repairStage(ctx, s, output, attempt, loop, halt, opts),
+    noChange: () => halt.noChange ?? null,
     halt: () => halt.reason,
     haltIsError: () => halt.isError,
     snapshotBefore: () => takeStepSnapshot(ctx),
