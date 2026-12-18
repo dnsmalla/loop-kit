@@ -280,6 +280,7 @@ export function diffLineKind(line: string): "add" | "del" | "hunk" | "ctx" {
 
 const SHIP_STATES: readonly string[] = ["open", "merged", "closed"];
 const SHIP_CI: readonly string[] = ["none", "pending", "success", "failed"];
+const SHIP_MERGEABLE: readonly string[] = ["yes", "no", "unknown"];
 
 /** The route's per-request answers: a status per URL, or "error" for a refused or malformed one. */
 export function decodeShipResults(body: unknown): Map<string, ShipStatus | "error"> {
@@ -306,6 +307,8 @@ export function decodeShipResults(body: unknown): Map<string, ShipStatus | "erro
       state: row.state as ShipStatus["state"],
       ci: row.ci as ShipStatus["ci"],
       ciSummary: typeof row.ciSummary === "string" ? row.ciSummary.slice(0, 4000) : null,
+      // Missing or malformed (an older core, or a provider field not yet read) is "unknown", never a false "no".
+      mergeable: typeof row.mergeable === "string" && SHIP_MERGEABLE.includes(row.mergeable) ? (row.mergeable as ShipStatus["mergeable"]) : "unknown",
       comments,
       ...(commits ? { commits } : {}),
     });
