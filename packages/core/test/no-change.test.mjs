@@ -8,6 +8,15 @@ test("no-change: the Factory Plan prompt tells the agent the exact section and v
   assert.match(prompt, /`Verdict: no-change`/);
 });
 
+test("boss: the Factory Plan prompt tells the agent the Steps needed section and its labels", () => {
+  const prompt = PROMPTS["factory.plan"];
+  assert.match(prompt, /## Steps needed/);
+  assert.match(prompt, /Test gaps/);
+  assert.match(prompt, /Doc review/);
+  assert.match(prompt, /`yes`/);
+  assert.match(prompt, /`no`/);
+});
+
 const noChange = () => import("../src/no-change.ts");
 const plan = (body) => `# Plan\n\n${body}`;
 
