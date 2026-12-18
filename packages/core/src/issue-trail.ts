@@ -38,16 +38,21 @@ export function issueNumberFromUrl(url: unknown): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+/** The first `max` code points: a UTF-16 cut can leave a lone surrogate, and the host refuses such a comment. */
+export function cutCodePoints(text: string, max: number): string {
+  return Array.from(text).slice(0, max).join("");
+}
+
 /** The value of the report's first `Verdict:` line, one plain line of at most 120 characters, or null. */
 export function verdictLine(report: string): string | null {
   const m = /^\s*verdict\s*:\s*(.+)$/im.exec(report);
-  const v = m ? displayLine(m[1]!).trim().slice(0, 120) : "";
+  const v = m ? cutCodePoints(displayLine(m[1]!).trim(), 120) : "";
   return v || null;
 }
 
 /** A path, name or command shown in a code span: one line, and a backtick cannot close the span. */
 export function code(text: string, max = 200): string {
-  return "`" + displayLine(text).replace(/`/g, "'").slice(0, max) + "`";
+  return "`" + cutCodePoints(displayLine(text).replace(/`/g, "'"), max) + "`";
 }
 
 /**
@@ -57,7 +62,7 @@ export function code(text: string, max = 200): string {
 export function safeTestCommand(command: string | null | undefined): string | null {
   const c = displayLine(command ?? "").trim();
   if (!c || c.includes("=") || c.includes("://") || /\$\{?[A-Za-z_]/.test(c)) return null;
-  return c.slice(0, 120);
+  return cutCodePoints(c, 120);
 }
 
 function changedLine(files: readonly string[]): string {
@@ -87,8 +92,8 @@ export interface StepFacts {
 
 /** One step's comment. */
 export function stepCommentBody(f: StepFacts): string {
-  const head = `**${displayLine(f.process).replace(/[*`]/g, "").slice(0, 60)} · ${code(f.stageName, 80)}** — ${f.skipped ? "skipped" : f.ok ? "passed" : "failed"}`;
-  const lines = [head, "", `Run ${code(f.runId, 80)} (${displayLine(String(f.mode)).slice(0, 20)})${f.iteration > 1 ? `, round ${f.iteration}` : ""}`];
+  const head = `**${cutCodePoints(displayLine(f.process).replace(/[*`]/g, ""), 60)} · ${code(f.stageName, 80)}** — ${f.skipped ? "skipped" : f.ok ? "passed" : "failed"}`;
+  const lines = [head, "", `Run ${code(f.runId, 80)} (${cutCodePoints(displayLine(String(f.mode)), 20)})${f.iteration > 1 ? `, round ${f.iteration}` : ""}`];
   if (f.changedFiles && f.changedFiles.length > 0) lines.push(changedLine(f.changedFiles));
   const command = safeTestCommand(f.testCommand);
   if (command) lines.push(`Test command: ${code(command)}`);
@@ -239,7 +244,7 @@ const quiet = async <T>(p: () => Promise<T>): Promise<T | null> => { try { retur
 /** Posts `text` on the issue when commenting is allowed. True when posted; never throws. */
 export async function postIssueComment(d: TrailDeps, target: IssueTarget, text: string): Promise<boolean> {
   if (!d.allowed(target.provider, "commentIssue")) return false;
-  const res = await quiet(() => d.request("/kb/issues/comment", { ...target, body: text.slice(0, 20_000) }));
+  const res = await quiet(() => d.request("/kb/issues/comment", { ...target, body: cutCodePoints(text, 20_000) }));
   return res !== null && res.status >= 200 && res.status < 300;
 }
 
@@ -249,7 +254,7 @@ export async function postIssueComment(d: TrailDeps, target: IssueTarget, text: 
  */
 export async function openTrailIssue(d: TrailDeps, req: { provider: IssueProvider; repo: string; title: string; body: string; idem: string }): Promise<IssueTarget | null> {
   if (!d.allowed(req.provider, "createIssue")) return null;
-  const res = await quiet(() => d.request("/kb/issues/create", { provider: req.provider, repo: req.repo, title: displayLine(req.title).slice(0, 255), body: req.body.slice(0, 20_000), idem: req.idem }));
+  const res = await quiet(() => d.request("/kb/issues/create", { provider: req.provider, repo: req.repo, title: cutCodePoints(displayLine(req.title), 255), body: cutCodePoints(req.body, 20_000), idem: req.idem }));
   if (!res || res.status < 200 || res.status >= 300) {
     d.onError?.(`issue trail: create failed (${res ? `HTTP ${res.status}` : "no response"}) for ${req.repo}`);
     return null;
@@ -269,7 +274,7 @@ export interface IssueTrail {
 
 /** The body of an issue a run opens for itself: what runs, and where the comments will appear. */
 export function runIssueBody(o: { process: string; runId: string; goal: string | null; steps: readonly string[] }): string {
-  const lines = [`**${displayLine(o.process).replace(/[*`]/g, "").slice(0, 60)}** run ${code(o.runId, 80)}, opened by LLM-IDE.`];
+  const lines = [`**${cutCodePoints(displayLine(o.process).replace(/[*`]/g, ""), 60)}** run ${code(o.runId, 80)}, opened by LLM-IDE.`];
   const goal = displayLine(o.goal ?? "").trim();
   if (goal) lines.push("", `Goal: ${code(goal, 500)}`);
   if (o.steps.length > 0) lines.push("", "Steps:", ...o.steps.slice(0, MAX_STEPS).map((s, i) => `${i + 1}. ${code(s, 80)}`));

@@ -189,3 +189,10 @@ test("no-change: a finding cut at 4000 characters never ends in a lone surrogate
   assert.equal(finding, `${"a".repeat(3999)}😀`);
   assert.doesNotThrow(() => encodeURIComponent(finding));
 });
+
+test("boss: a skip reason cut at the limit never ends in a lone surrogate", async () => {
+  const parse = await stepsNeeded();
+  const r = parse(withSteps(`Test gaps: no — ${"a".repeat(199)}😀`));
+  assert.equal(r.testGaps, "a".repeat(199) + "😀");
+  assert.doesNotThrow(() => encodeURIComponent(r.testGaps));
+});

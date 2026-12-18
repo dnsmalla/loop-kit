@@ -2,7 +2,7 @@
 // exactly `Verdict: no-change`). The finding goes on the issue as a comment, then the issue is closed when Settings →
 // Repositories allows it. The finding is model text about an untrusted issue, so it is posted inside a code fence where
 // mentions and links do not render.
-import { postIssueComment, type IssueTarget, type TrailDeps } from "./issue-trail.ts";
+import { cutCodePoints, postIssueComment, type IssueTarget, type TrailDeps } from "./issue-trail.ts";
 
 /** The run status code of a run that Plan ended with no-change. */
 export const NO_CHANGE_STATUS = "no_change";
@@ -28,7 +28,7 @@ function skipReasonFor(section: string | null, label: string): string | null {
   if (section === null) return null;
   const m = new RegExp(`^\\s*${label}\\s*:\\s*(yes|no)(?:\\s*[—-]\\s*(.+))?\\s*$`, "im").exec(section);
   if (!m || m[1]!.toLowerCase() !== "no") return null;
-  return ((m[2] ? m[2].trim() : "") || BOSS_DEFAULT_REASON).slice(0, MAX_REASON);
+  return cutCodePoints((m[2] ? m[2].trim() : "") || BOSS_DEFAULT_REASON, MAX_REASON);
 }
 
 /** The text under the last "## Steps needed" heading, up to the next heading of the same or a higher level; null without one.
@@ -79,10 +79,7 @@ export function parseNoChange(plan: string): string | null {
   return finding ? cutCodePoints(finding, MAX_FINDING) : NO_DETAILS;
 }
 
-/** The first `max` code points: a UTF-16 cut can leave a lone surrogate, and the host refuses such a comment. */
-export function cutCodePoints(text: string, max: number): string {
-  return Array.from(text).slice(0, max).join("");
-}
+export { cutCodePoints };
 
 /** The issue comment for a no-change run: a fixed header, then the finding in a text fence. */
 export function noChangeCommentBody(finding: string): string {

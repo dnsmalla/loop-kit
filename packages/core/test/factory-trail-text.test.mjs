@@ -30,3 +30,10 @@ test("no-change: the run summary of a nothing-to-do run says so instead of the r
   assert.doesNotMatch(body, /made the change/, "a held no-change run never claims a change was made");
   assert.doesNotMatch(body, /no_change/);
 });
+
+test("code(): a cut at the limit never ends in a lone surrogate", async () => {
+  const { code } = await import("../src/issue-trail.ts");
+  const shown = code(`${"a".repeat(199)}😀`, 200);
+  assert.equal(shown, "`" + "a".repeat(199) + "😀`");
+  assert.doesNotThrow(() => encodeURIComponent(shown));
+});
