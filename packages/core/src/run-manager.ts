@@ -113,7 +113,7 @@ export interface RunManagerDeps {
    * posts the run summary. `steps`, `durationSeconds`, `costUsd` and `shipLine` (the autoShip log line,
    * "" when none) describe the run for that summary.
    */
-  onRunFinished?(info: { runId: string; itemKey: string; projectRoot: string; mode: RunMode; statusCode: string; statusSummary: string; item: RunItem; steps: { name: string; ok: boolean; attempts: number }[]; durationSeconds: number; costUsd: number | null; shipLine: string; stepReviews: StepReviewCounts | null }): void;
+  onRunFinished?(info: { runId: string; itemKey: string; projectRoot: string; mode: RunMode; statusCode: string; statusSummary: string; item: RunItem; steps: { name: string; ok: boolean; attempts: number }[]; durationSeconds: number; costUsd: number | null; shipLine: string; stepReviews: StepReviewCounts | null; noChange?: boolean }): void;
 }
 
 /** The host's RunInfo (Phase A Task 4), camelCase on the wire. */
@@ -616,7 +616,7 @@ async function executeFactoryRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, 
       d.onRunFinished?.({
         runId: run.live.runId, itemKey: run.item.key, projectRoot: run.live.projectRoot, mode: run.live.mode, statusCode: runStatusCode(o), statusSummary: o.statusSummary,
         item: run.item, steps: summarizeSteps(o.stages), stepReviews: countStepReviews(o.stepReviews),
-        durationSeconds: (d.now().getTime() - started.getTime()) / 1000, costUsd: o.costUsd ?? null, shipLine,
+        durationSeconds: (d.now().getTime() - started.getTime()) / 1000, costUsd: o.costUsd ?? null, shipLine, ...(o.noChange ? { noChange: true } : {}),
       });
     } catch { /* a listener must never change the run's own outcome */ }
   }
