@@ -2,7 +2,7 @@
 // Loop screen and the factory run manager, so it closes over nothing: every host call, core call, file read and log
 // line goes through the StageExecContext. Host commands the host scopes by run carry the run id, so a run keeps
 // working in its own worktree after the user opens another project.
-import { parseNoChange } from "./no-change.ts";
+import { parseNoChange, parseStepsNeeded, type StepsNeeded } from "./no-change.ts";
 import { ensureDir, hostErrorCode } from "./kit/host-error.ts";
 import { isRecord } from "./kit/decode.ts";
 import { parentOf } from "./kit/paths.ts";
@@ -102,6 +102,8 @@ export interface HaltState {
   noChange?: string;
   /** Factory only: the last passed Implement step's changed paths, for Human mode's Test gaps skip rule. */
   implementChanged?: string[];
+  /** Factory only, Auto mode (piece 3): Plan's own "## Steps needed" decisions, cached after a passed Plan step. */
+  stepsNeeded?: StepsNeeded;
 }
 
 type ShellRun = { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; cancelled?: boolean };
@@ -1112,26 +1114,39 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
       // A Plan that answered no-change ends the run, but only when the run holds no code change at all: not from Plan,
       // and not left in a reused worktree by an earlier Implement (Resume, Run again). Unknown changes count as changes.
       if (r.ok && isFactoryLoop(loop) && factoryRole(s) === "plan" && (r.changedPaths ?? []).every((p) => p.startsWith(".factory/"))) {
-        const finding = parseNoChange(await readRunFile(ctx, PLAN_FILE) ?? "");
+        const planText = await readRunFile(ctx, PLAN_FILE) ?? "";
+        const finding = parseNoChange(planText);
         if (finding && changesCode(await runChangesNow(ctx)) === false) halt.noChange = finding;
+        // The boss's own "## Steps needed" decisions (Auto mode). Harmless to cache even on a no-change plan or in
+        // Human mode: skipStage's Human branch never reads it, and a no-change run ends before reaching these stages.
+        halt.stepsNeeded = parseStepsNeeded(planText);
       }
       if (r.ok && factoryRole(s) === "implement") halt.implementChanged = r.changedPaths ?? [];
       return r;
     },
     repair: (s, output, attempt, opts) => repairStage(ctx, s, output, attempt, loop, halt, opts),
     noChange: () => halt.noChange ?? null,
-    // Human mode: the person reviews the MR, so Factory's own rules skip a step the run's changes make redundant.
     skipStage: async (s) => {
-      if (!isFactoryLoop(loop) || reviewModeOf(loop.config) !== "human") return null;
-      if (s.skillId === "skills/test-gap-writer") {
-        // isTestFileName (not isTestPath): a lone conftest.py/helper in a tests/ folder is not a test, so it must not
-        // read as "Implement already added tests" — matches how this file elsewhere decides "a step wrote a test".
-        return (halt.implementChanged ?? []).some(isTestFileName) ? "Implement already added tests" : null;
+      if (!isFactoryLoop(loop)) return null;
+      if (reviewModeOf(loop.config) === "human") {
+        // Human mode: the person reviews the MR, so Factory's own fixed rules skip a step the run's changes make redundant.
+        if (s.skillId === "skills/test-gap-writer") {
+          // isTestFileName (not isTestPath): a lone conftest.py/helper in a tests/ folder is not a test, so it must
+          // not read as "Implement already added tests" — matches how this file elsewhere decides "a step wrote a test".
+          return (halt.implementChanged ?? []).some(isTestFileName) ? "Implement already added tests" : null;
+        }
+        if (s.skillId === "skills/doc-writer") {
+          const changes = await runChangesNow(ctx);
+          return changes && changes.length > 0 && changes.every(isTestPath) ? "only tests changed" : null;
+        }
+        return null;
       }
-      if (s.skillId === "skills/doc-writer") {
-        const changes = await runChangesNow(ctx);
-        return changes && changes.length > 0 && changes.every(isTestPath) ? "only tests changed" : null;
-      }
+      // Auto mode: the boss (Plan's own "## Steps needed" section) decides, not a fixed rule. Review and its gate
+      // are one decision: the gate has nothing to gate on once Review never ran.
+      if (s.skillId === "skills/test-gap-writer") return halt.stepsNeeded?.testGaps ?? null;
+      if (s.skillId === "skills/doc-writer") return halt.stepsNeeded?.docReview ?? null;
+      const role = factoryRole(s);
+      if (role === "review" || role === "reviewGate") return halt.stepsNeeded?.review ?? null;
       return null;
     },
     halt: () => halt.reason,

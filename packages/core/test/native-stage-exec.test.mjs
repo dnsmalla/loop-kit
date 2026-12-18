@@ -2103,3 +2103,51 @@ test("no-change: Human mode gets no reviewStep dep at all, so no AI step review 
   const { ctx: ctxAuto } = ctxOf({});
   assert.equal(typeof createStageDeps(ctxAuto, loopOf([impl])).reviewStep, "function");
 });
+
+const reviewStep = () => stage({ id: "factory/review", name: "Review", kind: "skill", command: null, skillId: "skills/factory-review" });
+const reviewGateStep = () => stage({ id: "factory/review-gate", name: "Review gate", kind: "artifactCheck", command: null, check: { verdict: { path: ".factory/REVIEW.md", line: "Verdict: approve" } } });
+
+async function bossRun({ planText, human = false }) {
+  const { core } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: [".factory/PLAN.md"], createdPaths: [] });
+  const { ctx } = ctxOf({ core, fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": planText }).fs });
+  const plan = planStep();
+  const loop = loopOf([plan, gapsStep(), docsStep(), reviewStep(), reviewGateStep()]);
+  if (human) loop.config.reviewMode = "human";
+  const deps = createStageDeps(ctx, loop);
+  await deps.runStage(plan, []);
+  return {
+    testGaps: await deps.skipStage(loop.config.stages[1]),
+    docReview: await deps.skipStage(loop.config.stages[2]),
+    review: await deps.skipStage(loop.config.stages[3]),
+    reviewGate: await deps.skipStage(loop.config.stages[4]),
+  };
+}
+
+const REAL_PLAN = (steps) => `## Steps\n\n1. do it\n\n## Steps needed\n${steps}\n`;
+
+test("boss: Auto mode skips Test gaps and Doc review with Plan's own reason", async () => {
+  const r = await bossRun({ planText: REAL_PLAN("Test gaps: no — x\nDoc review: no\nReview: yes") });
+  assert.equal(r.testGaps, "x");
+  assert.equal(r.docReview, "Plan found it is not needed");
+  assert.equal(r.review, null);
+  assert.equal(r.reviewGate, null);
+});
+
+test("boss: Auto mode skips Review and its gate together", async () => {
+  const r = await bossRun({ planText: REAL_PLAN("Review: no — y") });
+  assert.equal(r.review, "y");
+  assert.equal(r.reviewGate, "y");
+  assert.equal(r.testGaps, null);
+  assert.equal(r.docReview, null);
+});
+
+test("boss: no Steps needed section skips nothing", async () => {
+  const r = await bossRun({ planText: "## Steps\n\n1. do it\n" });
+  assert.deepEqual(r, { testGaps: null, docReview: null, review: null, reviewGate: null });
+});
+
+test("boss: Human mode is unaffected by a Steps needed section (its own fixed rules still apply)", async () => {
+  const r = await bossRun({ planText: REAL_PLAN("Test gaps: no — x\nReview: no — y"), human: true });
+  assert.equal(r.testGaps, null, "Human mode's own rule (not Plan's) decides Test gaps");
+  assert.equal(r.review, null, "Review already has no reviewStep/no stage in Human mode's own narrowing — skipStage never skips it by Plan's say-so");
+});
