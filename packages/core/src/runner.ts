@@ -423,11 +423,37 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     const iterationOutcomes: StageOutcome[] = [];
     let failed: StageOutcome | null = null;
     let trigger: { group: LoopbackGroup; verify: LoopStage; source: "tests" | "review"; text: string; fromGate?: boolean } | null = null;
+    type OwedChecks = { group: LoopbackGroup; writers: string[]; files: number };
+    let owed = null as OwedChecks | null;
+    const payOwedChecks = async (): Promise<NonNullable<typeof trigger> | null> => {
+      const due = owed;
+      owed = null;
+      if (!due) return null;
+      deps.log(`↻ ${due.writers.join(", ")} changed ${due.files} file(s) after the checks passed; running them again`);
+      for (const id of due.group.verifyIds) {
+        const v = stages.find((s) => s.id === id);
+        if (!v) continue;
+        const t1 = Date.now();
+        const again = await deps.runStage(v, outcomes);
+        const o = { stage: v, ok: again.ok, output: again.output, durationMs: again.durationMs ?? Date.now() - t1, usage: again.usage };
+        spentUsd += again.usage?.costUsd ?? 0;
+        outcomes.push(o);
+        iterationOutcomes.push(o);
+        deps.onProgress?.({ type: "stage-result", stage: v, ok: again.ok, iteration, durationMs: o.durationMs ?? 0, costUsd: again.usage?.costUsd });
+        deps.log(`${again.ok ? "✓" : "✗"} ${v.name}: ${again.ok ? "passed" : "failed"}`);
+        if (!again.ok && v.severity === "blocking") return { group: due.group, verify: v, source: "tests", text: again.output };
+      }
+      return null;
+    };
     for (const stage of stages) {
       if (runsOncePerRun(stage) && passedOnce.has(stage.id)) {
         deps.log(`↷ ${stage.name}: passed earlier in this run`);
         deps.onProgress?.({ type: "stage-skipped", stage, index: stages.indexOf(stage) + 1, count: stages.length, iteration });
         continue;
+      }
+      if (owed && !(stage.kind === "skill" && stage.severity === "advisory" && groupOfCode(groups, stage.id) === null)) {
+        const failedAgain = await payOwedChecks();
+        if (failedAgain) { trigger = failedAgain; break; }
       }
       if (stageRan) await pauseBetween(deps, config.stageDelaySeconds);
       const heldAtStage = await heldOutcome();
@@ -530,28 +556,17 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         const endedByReview = await reviewPassedStep(stage, baseline);
         if (endedByReview) return endedByReview;
       }
-      // A step after a passed Verify wrote files (tests, docs): those were never checked, so check them now.
+      // A step after a passed Verify wrote files (tests, docs): those were never checked. The checks are owed, and run
+      // once before the next step that is not another advisory writer (or at the end of the round), so Test gaps then
+      // Doc review re-check the final tree once instead of once each.
       const checked = deps.reverifyAfterWrites && result.ok && !codeGroup && (result.changedPaths?.length ?? 0) > 0 ? checkedGroupBefore(stage, iterationOutcomes) : null;
       if (checked) {
-        deps.log(`↻ ${stage.name} changed ${result.changedPaths!.length} file(s) after the checks passed; running them again`);
-        let failedAgain: StageOutcome | null = null;
-        for (const id of checked.verifyIds) {
-          const v = stages.find((s) => s.id === id);
-          if (!v) continue;
-          const t1 = Date.now();
-          const again = await deps.runStage(v, outcomes);
-          const o = { stage: v, ok: again.ok, output: again.output, durationMs: again.durationMs ?? Date.now() - t1, usage: again.usage };
-          spentUsd += again.usage?.costUsd ?? 0;
-          outcomes.push(o);
-          iterationOutcomes.push(o);
-          deps.onProgress?.({ type: "stage-result", stage: v, ok: again.ok, iteration, durationMs: o.durationMs ?? 0, costUsd: again.usage?.costUsd });
-          deps.log(`${again.ok ? "✓" : "✗"} ${v.name}: ${again.ok ? "passed" : "failed"}`);
-          if (!again.ok && v.severity === "blocking") { failedAgain = o; break; }
+        if (owed && owed.group.closerId !== checked.closerId) {
+          const failedAgain = await payOwedChecks();
+          if (failedAgain) { trigger = failedAgain; break; }
         }
-        if (failedAgain) {
-          trigger = { group: checked, verify: failedAgain.stage, source: "tests", text: failedAgain.output };
-          break;
-        }
+        const prev = owed as OwedChecks | null;
+        owed = { group: checked, writers: [...(prev?.writers ?? []), stage.name], files: (prev?.files ?? 0) + result.changedPaths!.length };
       }
       if (!result.ok && stage.severity === "blocking" && verifyGroup) {
         // Tests failed after a code stage: go back to that stage with the output instead of handing it to a repair agent.
@@ -600,6 +615,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       const haltAfterStage = haltedOutcome();
       if (haltAfterStage) return haltAfterStage;
     }
+    if (owed && !trigger && !failed) trigger = await payOwedChecks();
     if (trigger) {
       iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
       const haltAfterRound = haltedOutcome();

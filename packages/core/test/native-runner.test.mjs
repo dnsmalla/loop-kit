@@ -1214,6 +1214,41 @@ test("re-verify: no files written, or a loop without the option, runs the checks
   }
 });
 
+test("re-verify: two advisory writers in a row are checked once, after the second and before the next step", async () => {
+  const calls = [];
+  let v = 0;
+  const gaps = stage("gaps", "Test gaps", { kind: "skill", severity: "advisory" });
+  const docs = stage("docs", "Doc review", { kind: "skill", severity: "advisory" });
+  const review = stage("rev", "Review", { kind: "skill" });
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, gaps, docs, review]), base({
+    async runStage(s, _p, loopback) {
+      calls.push(loopback ? `${s.id}:${loopback.findings}` : s.id);
+      if (s.id === "v") { v += 1; return { ok: v !== 2, output: `verify run ${"ABC"[v - 1]}` }; }
+      if (s.id === "rev") return { ok: true, output: "" };
+      return { ok: true, output: "", changedPaths: ["a"] };
+    },
+    repair: noRepair, reverifyAfterWrites: true,
+  }));
+  assert.equal(out.passed, true, out.statusSummary);
+  assert.deepEqual(calls.slice(0, 5), ["impl", "v", "gaps", "docs", "v"], "one owed check, after Doc review, before Review");
+  assert.equal(calls[5], "impl:Round 1 (tests)\nverify run B", "a failing owed check still goes back to the code step");
+});
+
+test("re-verify: an owed check at the end of the round still runs", async () => {
+  const calls = [];
+  const gaps = stage("gaps", "Test gaps", { kind: "skill", severity: "advisory" });
+  const docs = stage("docs", "Doc review", { kind: "skill", severity: "advisory" });
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, gaps, docs]), base({
+    async runStage(s) {
+      calls.push(s.id);
+      return { ok: true, output: "", changedPaths: s.id === "gaps" ? ["t.sh"] : s.id === "docs" ? [] : ["a"] };
+    },
+    repair: noRepair, reverifyAfterWrites: true,
+  }));
+  assert.equal(out.passed, true);
+  assert.deepEqual(calls, ["impl", "v", "gaps", "docs", "v"]);
+});
+
 test("stepReviewLogLine: the verdict, and on changes the finding headlines", () => {
   assert.equal(stepReviewLogLine("Implement", { verdict: "approve", findings: "" }), "step review Implement: approve");
   assert.equal(stepReviewLogLine("Implement", { verdict: "skipped", findings: "", reason: "the step changed no files" }), "step review Implement: skipped (the step changed no files)");
