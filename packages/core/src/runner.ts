@@ -52,6 +52,8 @@ export interface RunnerDeps {
   runStage(stage: LoopStage, prior: readonly StageOutcome[], loopback?: LoopbackContext): Promise<StageRunResult>;
   /** Persist one round's findings (.factory/FINDINGS.md) so the person can read every round; a Factory review also goes into the plan. */
   recordFindings?(stage: LoopStage, entry: FindingsEntry): Promise<void>;
+  /** False when a group's head step gets no AI review of its own (a later, blocking review covers it). Defaults to true. */
+  reviewsGroup?(head: LoopStage): boolean;
   /**
    * Ask the repair agent to fix a failed stage. `attempt` is 1-based for this stage/run. `opts.review` marks a repair
    * of AI step-review findings rather than of a failed stage, so the agent is told the step passed and what to fix.
@@ -440,8 +442,9 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       const codeGroup = groupOfCode(groups, stage.id);
       const verifyGroup = groupOfVerify(groups, stage.id);
       const groupHead = codeGroup?.codeStages[0];
+      const groupReviewed = groupHead !== undefined && deps.reviewStep !== undefined && (deps.reviewsGroup?.(groupHead) ?? true);
       // A grouped code stage is reviewed once its Verify passes, so it never takes the in-place review below.
-      if (codeGroup && groupHead && stage.id === groupHead.id && deps.reviewStep && !reviews.closed.has(groupHead.id) && !groupBaseline.has(codeGroup.closerId)) {
+      if (codeGroup && groupHead && stage.id === groupHead.id && groupReviewed && !reviews.closed.has(groupHead.id) && !groupBaseline.has(codeGroup.closerId)) {
         groupBaseline.set(codeGroup.closerId, deps.snapshotBefore ? await deps.snapshotBefore(stage) : null);
       }
       // The baseline is taken before the stage writes anything, so its review sees only this stage's diff.
@@ -497,7 +500,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       }
       if (result.ok) undoneWrites.delete(stage.id);
       if (result.ok && runsOncePerRun(stage)) passedOnce.add(stage.id);
-      if (result.ok && codeGroup && groupHead && deps.reviewStep && !reviews.closed.has(groupHead.id)) reviewDue.add(codeGroup.closerId);
+      if (result.ok && codeGroup && groupHead && groupReviewed && !reviews.closed.has(groupHead.id)) reviewDue.add(codeGroup.closerId);
       if (result.ok && codeGroup && deps.codeChanged) groupCodeChanged.set(codeGroup.closerId, await Promise.resolve().then(() => deps.codeChanged?.() ?? null).catch(() => null));
       if (codeGroup) {
         if (result.ok && loopbackContext && codeGroup.codeStages.length === 1 && result.changedPaths?.length === 0) wroteNothing.set(codeGroup.closerId, result.output);

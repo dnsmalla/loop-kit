@@ -882,6 +882,23 @@ test("loopback: a fix round that wrote nothing while the tests still fail stops 
   assert.equal((await run(true)).passed, true, "a flaky test still gets its re-run");
 });
 
+test("loopback: with reviewsGroup false the step gets no review of its own, and a review gate's findings still go back to it", async () => {
+  const gate = { ...stage("gate", "Review gate"), kind: "artifactCheck", command: null };
+  let reviews = 0, gateRuns = 0;
+  const recorded = [];
+  const out = await runNativeLoop(cfg3([code("impl", "Implement"), verify, gate], { consecutiveFailureStop: 5 }), base({
+    async runStage(s) { if (s.id === "gate") { gateRuns += 1; return { ok: gateRuns > 1, output: "gate" }; } return { ok: true, output: "", changedPaths: ["a.ts"] }; },
+    repair: noRepair,
+    async reviewStep() { reviews += 1; return { verdict: "approve", findings: "" }; },
+    reviewsGroup: () => false,
+    async gateLoopback(s) { return s.id === "gate" ? { codeStageId: "impl", findings: "- [high] fix it" } : null; },
+    async recordFindings(_s, entry) { recorded.push(entry); },
+  }));
+  assert.equal(reviews, 0, "no step review");
+  assert.equal(out.passed, true);
+  assert.deepEqual(recorded, [{ round: 1, source: "review", text: "- [high] fix it" }]);
+});
+
 test("loopback: every round is recorded, the code stage is told only the latest", async () => {
   const contexts = [];
   const recorded = [];
