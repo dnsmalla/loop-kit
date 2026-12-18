@@ -1430,3 +1430,19 @@ test("skip: a skipped advisory step between a writer and Review still leaves the
   assert.equal(out.passed, true);
   assert.deepEqual(calls, ["impl", "v", "gaps", "v", "rev"]);
 });
+
+test("boss: a no-change plan wins over any Steps needed section: skipStage is never asked", async () => {
+  const asked = [];
+  const calls = [];
+  const planStage = stage("plan", "Plan", { kind: "skill", runOnce: true });
+  const gaps = stage("gaps", "Test gaps", { kind: "skill", severity: "advisory" });
+  const out = await runNativeLoop(cfg3([planStage, code("impl", "Implement"), verify, gaps]), base({
+    async runStage(s) { calls.push(s.id); return { ok: true, output: "", changedPaths: [] }; },
+    repair: noRepair,
+    noChange: () => (calls.includes("plan") ? "Already fixed." : null),
+    skipStage: async (s) => { asked.push(s.id); return null; },
+  }));
+  assert.deepEqual(calls, ["plan"]);
+  assert.equal(out.noChange, "Already fixed.");
+  assert.ok(!asked.includes("gaps"), "Test gaps is never reached, so its skip decision is never read");
+});

@@ -2151,3 +2151,19 @@ test("boss: Human mode is unaffected by a Steps needed section (its own fixed ru
   assert.equal(r.testGaps, null, "Human mode's own rule (not Plan's) decides Test gaps");
   assert.equal(r.review, null, "Review already has no reviewStep/no stage in Human mode's own narrowing — skipStage never skips it by Plan's say-so");
 });
+
+test("boss: Plan's decision is cached for the whole run: every later visit to a step gets the same answer, and Plan is not re-run", async () => {
+  const { core, calls } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: [".factory/PLAN.md"], createdPaths: [] });
+  const { ctx } = ctxOf({ core, fs: fakeFs({ "system/loop-worktrees/r1/.factory/PLAN.md": REAL_PLAN("Test gaps: no — x\nReview: no — y") }).fs });
+  const plan = planStep();
+  const loop = loopOf([plan, gapsStep(), reviewStep(), reviewGateStep()]);
+  const deps = createStageDeps(ctx, loop);
+  await deps.runStage(plan, []);
+  const stages = loop.config.stages;
+  for (let iteration = 1; iteration <= 3; iteration++) {
+    assert.equal(await deps.skipStage(stages[1]), "x", `iteration ${iteration}: Test gaps`);
+    assert.equal(await deps.skipStage(stages[2]), "y", `iteration ${iteration}: Review`);
+    assert.equal(await deps.skipStage(stages[3]), "y", `iteration ${iteration}: Review gate`);
+  }
+  assert.equal(calls.filter(([path]) => path === "/kb/loop/agent-run").length, 1, "Plan ran once");
+});
