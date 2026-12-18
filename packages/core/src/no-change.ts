@@ -24,19 +24,37 @@ const BOSS_DEFAULT_REASON = "Plan found it is not needed";
  *  exact "no" skips. */
 export interface StepsNeeded { testGaps: string | null; docReview: string | null; review: string | null }
 
-function skipReasonFor(plan: string, label: string): string | null {
-  const m = new RegExp(`^\\s*${label}\\s*:\\s*(yes|no)(?:\\s*[—-]\\s*(.+))?\\s*$`, "im").exec(plan);
+function skipReasonFor(section: string | null, label: string): string | null {
+  if (section === null) return null;
+  const m = new RegExp(`^\\s*${label}\\s*:\\s*(yes|no)(?:\\s*[—-]\\s*(.+))?\\s*$`, "im").exec(section);
   if (!m || m[1]!.toLowerCase() !== "no") return null;
   return ((m[2] ? m[2].trim() : "") || BOSS_DEFAULT_REASON).slice(0, MAX_REASON);
+}
+
+/** The text under the last "## Steps needed" heading, up to the next heading of the same or a higher level; null without one.
+ *  The last one wins: the issue text quoted above Plan's own section must not decide a step. */
+function stepsNeededSection(plan: string): string | null {
+  const lines = plan.split(/\r?\n/);
+  let head = -1;
+  lines.forEach((l, i) => { if (/^#{2,3}\s+steps needed\s*:?\s*$/i.test(l.trim())) head = i; });
+  if (head < 0) return null;
+  const level = /^#+/.exec(lines[head]!.trim())![0].length;
+  let end = lines.length;
+  for (let i = head + 1; i < lines.length; i++) {
+    const h = /^(#{1,6})\s/.exec(lines[i]!.trim());
+    if (h && h[1]!.length <= level) { end = i; break; }
+  }
+  return lines.slice(head + 1, end).join("\n");
 }
 
 /** Plan's "## Steps needed" section: a skip reason per optional step, or null when it runs (missing section, missing
  *  line, or a value that is not exactly yes/no — never skip on an unclear signal). */
 export function parseStepsNeeded(plan: string): StepsNeeded {
+  const section = stepsNeededSection(plan);
   return {
-    testGaps: skipReasonFor(plan, "Test gaps"),
-    docReview: skipReasonFor(plan, "Doc review"),
-    review: skipReasonFor(plan, "Review"),
+    testGaps: skipReasonFor(section, "Test gaps"),
+    docReview: skipReasonFor(section, "Doc review"),
+    review: skipReasonFor(section, "Review"),
   };
 }
 

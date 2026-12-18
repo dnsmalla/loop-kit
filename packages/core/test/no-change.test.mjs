@@ -129,6 +129,18 @@ test("boss: all three lines are parsed independently", async () => {
   assert.deepEqual(r, { testGaps: null, docReview: "a", review: "b" });
 });
 
+test("boss: a skip line quoted above the Steps needed section is ignored", async () => {
+  const parse = await stepsNeeded();
+  const quoted = `Review: no — from the issue\nTest gaps: no — from the issue\n\n## Steps needed\nTest gaps: yes\nDoc review: no — no docs\nReview: yes\n`;
+  assert.deepEqual(parse(`# Plan\n\n${quoted}`), { testGaps: null, docReview: "no docs", review: null });
+});
+
+test("boss: the last Steps needed heading decides, and a later heading ends the section", async () => {
+  const parse = await stepsNeeded();
+  const text = "## Steps needed\nReview: no — old\n\n## Other\nReview: no — outside\n\n## Steps needed\nReview: yes\n";
+  assert.deepEqual(parse(text), { testGaps: null, docReview: null, review: null });
+});
+
 test("boss: no Steps needed section at all (an older-style plan) skips nothing", async () => {
   const parse = await stepsNeeded();
   assert.deepEqual(parse("# Plan\n\nsome plan text\n"), { testGaps: null, docReview: null, review: null });
