@@ -7,6 +7,12 @@ import { postIssueComment, type IssueTarget, type TrailDeps } from "./issue-trai
 /** The run status code of a run that Plan ended with no-change. */
 export const NO_CHANGE_STATUS = "no_change";
 
+/** Whether a finished Factory run posts its run summary on the issue. A Plan no-change run's one comment is Plan's
+ *  finding: posted at once (Auto) or on Approve close (a Human hold, the only held run with noChange). */
+export function postsRunSummary(info: { statusCode: string; noChange?: boolean }): boolean {
+  return info.statusCode !== NO_CHANGE_STATUS && !(info.statusCode === "awaiting_review" && info.noChange === true);
+}
+
 const VERDICT = "Verdict: no-change";
 const MAX_FINDING = 4000;
 const NO_DETAILS = "Plan found no change is needed (no details given).";

@@ -152,3 +152,12 @@ test("no-change: ### sub-headings inside a ## What I found section stay part of 
   const plan = "## What I found\n\n### Evidence\n\nfont.css:3 already sets it.\n\n## Notes\n\nx\n\nVerdict: no-change";
   assert.equal(parseNoChange(plan), "### Evidence\n\nfont.css:3 already sets it.");
 });
+
+test("no-change: the issue gets one comment — no run summary for a no-change run, held or not", async () => {
+  const { postsRunSummary } = await import("../src/no-change.ts");
+  assert.equal(postsRunSummary({ statusCode: "no_change", noChange: true }), false, "Auto: the finding is the one comment");
+  assert.equal(postsRunSummary({ statusCode: "awaiting_review", noChange: true }), false, "Human hold: Approve close posts the finding");
+  assert.equal(postsRunSummary({ statusCode: "awaiting_review" }), true, "a held code change still gets its summary");
+  assert.equal(postsRunSummary({ statusCode: "success", noChange: true }), true, "Implement changed nothing: the summary says so");
+  assert.equal(postsRunSummary({ statusCode: "failed" }), true);
+});
