@@ -5,6 +5,7 @@ import type { LoopDefinition, LoopStage } from "../model.ts";
 import type { LoopRunIndexEntry } from "../history.ts";
 import type { CoreFetch } from "../stage-exec.ts";
 import { isRecord } from "../kit/decode.ts";
+import { NO_CHANGE_STATUS } from "../no-change.ts";
 
 /** The core API version that serves POST /kb/loop/improve/*. */
 export const LOOP_IMPROVE_MIN_API = 150;
@@ -42,8 +43,8 @@ export function runSignalPayload(entryIn: LoopRunIndexEntry, recordIn: Record<st
   const rounds = isRecord(record.loopback) && typeof record.loopback.rounds === "number" ? record.loopback.rounds : 0;
   return {
     statusCode: typeof entry.statusCode === "string" ? entry.statusCode : "",
-    // A run held for a person passed all its checks and only waits for review.
-    passed: entry.statusCode === "success" || entry.statusCode === "awaiting_review",
+    // A run held for a person passed all its checks and only waits for review; Plan finding nothing to do is a pass too.
+    passed: entry.statusCode === "success" || entry.statusCode === "awaiting_review" || entry.statusCode === NO_CHANGE_STATUS,
     iterations: typeof entry.iterationsUsed === "number" ? entry.iterationsUsed : 0,
     durationSeconds: typeof entry.durationSeconds === "number" ? entry.durationSeconds : 0,
     costUsd: typeof record.costUsd === "number" && Number.isFinite(record.costUsd) ? record.costUsd : null,

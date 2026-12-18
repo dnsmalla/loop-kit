@@ -86,6 +86,10 @@ test("runSignalPayload is total and an awaiting_review run counts as passed", ()
   assert.equal(runSignalPayload({ ...entry, statusCode: "error" }, {}).passed, false);
 });
 
+test("runSignalPayload: Plan finding nothing to do is a pass, so it never lowers the loop's pass rate", () => {
+  assert.equal(runSignalPayload({ ...entry, statusCode: "no_change" }, {}).passed, true);
+});
+
 test("postSignal builds a thunk payload inside its fail-open try", async () => {
   const posts = [];
   const core = { async request(path, opts) { if (path === "/health") return { apiVersion: 150 }; posts.push(opts.body); return {}; } };
