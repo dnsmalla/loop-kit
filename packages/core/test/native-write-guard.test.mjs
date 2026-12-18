@@ -90,6 +90,17 @@ test("a THROW with only the user's own dirty files in git status is not a violat
   assert.equal(g.error, "timeout", "the original error is kept");
 });
 
+test("a THROW keeps the spend the core reported for the failed call", async () => {
+  const g = await guardedAgentCall({
+    before: new Set(),
+    call: async () => { throw Object.assign(new Error("agent run timed out"), { details: { usage: { costUsd: 0.37 } } }); },
+    changedNow: async () => [],
+    check: async () => null,
+  });
+  assert.equal(g.result, null);
+  assert.deepEqual(g.usage, { costUsd: 0.37 });
+});
+
 test("a THROW with no pre-run snapshot judges every changed path and reverts none", async () => {
   let reverted = false;
   const g = await guardedAgentCall({

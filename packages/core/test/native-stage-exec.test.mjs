@@ -119,6 +119,41 @@ test("createStageDeps runs a shellCommand stage through loop_run_stage with runI
   assert.equal(deps.haltIsError(), false);
 });
 
+test("a stage logs its name before the stage finishes", async () => {
+  let start;
+  const started = new Promise((resolve) => { start = resolve; });
+  let finish;
+  const gate = new Promise((resolve) => { finish = resolve; });
+  const { host } = fakeHost({
+    loop_run_stage: async () => {
+      start();
+      await gate;
+      return { exitCode: 0, stdout: "ok", stderr: "", timedOut: false };
+    },
+  });
+  const { ctx, log } = ctxOf({ host });
+  const s = stage();
+  const running = createStageDeps(ctx, loopOf([s])).runStage(s, []);
+  await started;
+  assert.deepEqual(log, ["$ Stage"]);
+  finish();
+  await running;
+  assert.deepEqual(log, ["$ Stage", "ok", ""]);
+});
+
+test("a skill stage that fails keeps the spend the core reported for the call", async () => {
+  const core = {
+    async request() {
+      throw Object.assign(new Error("The agent run exceeded 1800000 ms"), { details: { usage: { costUsd: 0.12 } } });
+    },
+  };
+  const { ctx } = ctxOf({ core });
+  const plan = stage({ id: "s3", name: "Plan", kind: "skill", command: null, skillId: "skills/writing-plans" });
+  const r = await createStageDeps(ctx, loopOf([plan])).runStage(plan, []);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.usage, { costUsd: 0.12 });
+});
+
 test("a shell stage that loses the server link ends the run interrupted (marker kept), not failed", async () => {
   const lost = Object.assign(new Error("the connection to the server was lost"), { code: "lost_connection" });
   const { host } = fakeHost({ loop_run_stage: () => { throw lost; } });
@@ -1477,6 +1512,15 @@ test("reviewStep skips (never throws) when the agent call fails without a write 
   assert.equal(r.verdict, "skipped");
   assert.match(r.reason, /agent call failed.*timed out/);
   assert.equal(deps.halt(), null, "a failed review is a skip, not a halt");
+});
+
+test("reviewStep books the spend the core reported for a failed reviewer call", async () => {
+  const host = async (command) => (command === "loop_worktree_diff" ? { text: "+x", truncated: false } : command === "loop_changed_paths" ? [] : null);
+  const core = { async request() { throw Object.assign(new Error("timed out"), { details: { usage: { costUsd: 0.08 } } }); } };
+  const { ctx } = ctxOf({ host, core });
+  const r = await createStageDeps(ctx, reviewLoop()).reviewStep(buildStep, { tree: "t" }, 1);
+  assert.equal(r.verdict, "skipped");
+  assert.deepEqual(r.usage, { costUsd: 0.08 });
 });
 
 test("reviewStep halts the run when the reviewer writes outside .factory/ and reverts the write", async () => {

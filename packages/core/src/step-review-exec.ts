@@ -22,8 +22,11 @@ const STEP_REVIEW_TIMEOUT_MS = 15 * 60 * 1000;
 const isFactoryPath = (p: string): boolean => p === ".factory" || p.startsWith(".factory/");
 const skipped = (reason: string): StepReviewResult => ({ verdict: "skipped", findings: "", reason });
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-/** The agent's reported spend as a result field, or nothing when it reported none. */
-const costOf = (r: { usage?: { costUsd?: number } } | null): { usage?: { costUsd: number } } => (typeof r?.usage?.costUsd === "number" ? { usage: { costUsd: r.usage.costUsd } } : {});
+/** The reviewer's spend as a result field, or nothing when the core reported none. */
+const costOf = (r: { usage?: { costUsd?: number } } | null, reported?: { costUsd?: number }): { usage?: { costUsd: number } } => {
+  const cost = r?.usage?.costUsd ?? reported?.costUsd;
+  return typeof cost === "number" ? { usage: { costUsd: cost } } : {};
+};
 
 /** A root-relative file's text, or null when it is missing, unreadable or not text. */
 export async function readRunFile(ctx: StageExecContext, rel: string): Promise<string | null> {
@@ -130,14 +133,14 @@ export async function reviewStepOnce(ctx: StageExecContext, loop: LoopDefinition
     changedNow: () => changedPathsNow(ctx),
     check: (paths, b, created) => guardReviewWrites(ctx, paths, b, created),
   });
-  // The reviewer's spend is booked on every path that has an answer, so a halted or failed review still counts against the
-  // run's ceiling. A call that threw has no answer and so no reported cost.
-  const cost = costOf(g.result);
+  // The reviewer's spend is booked on every path, including a halted or failed review: the core meters a cut-off call
+  // before it answers 504 and reports that usage on the error.
+  const cost = costOf(g.result, g.usage);
   if (g.violation !== null) {
     haltOn(ctx, halt, g.violation, stopReason(g));
     return { ...skipped("the review halted the run"), ...cost };
   }
-  if (g.result === null) return skipped(`the review agent call failed (${g.error})`);
+  if (g.result === null) return { ...skipped(`the review agent call failed (${g.error})`), ...cost };
   const r = g.result;
   if (r.unresolvedSkills?.length) return { ...skipped(skillNotFoundText(r.unresolvedSkills)), ...cost };
   if (!agentCompleted(r)) return { ...skipped(`the review agent run did not finish (${r.resultSubtype ?? "no result"})`), ...cost };

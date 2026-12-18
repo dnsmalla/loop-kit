@@ -26,6 +26,19 @@ export interface GuardedCallOutcome<R> {
   writes: string[];
   /** The policy's message when the writes violated it, or when git could not say what was written after a throw. */
   violation: string | null;
+  /** Spend the core already reported for a thrown call (its 504 carries `details.usage`); absent when it reported none. */
+  usage?: { costUsd?: number };
+}
+
+/** The core meters a cut-off agent call before it answers 504. The error keeps that usage under `details.usage`. */
+function usageFromError(e: unknown): { costUsd: number } | undefined {
+  if (typeof e !== "object" || e === null) return undefined;
+  const details = (e as { details?: unknown }).details;
+  if (typeof details !== "object" || details === null) return undefined;
+  const usage = (details as { usage?: unknown }).usage;
+  if (typeof usage !== "object" || usage === null) return undefined;
+  const cost = (usage as { costUsd?: unknown }).costUsd;
+  return typeof cost === "number" && Number.isFinite(cost) ? { costUsd: cost } : undefined;
 }
 
 export async function guardedAgentCall<R extends AgentWrites>(deps: GuardedCallDeps<R>): Promise<GuardedCallOutcome<R>> {
@@ -34,10 +47,11 @@ export async function guardedAgentCall<R extends AgentWrites>(deps: GuardedCallD
     result = await deps.call();
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
+    const usage = usageFromError(e);
     let now: string[] | null;
     try { now = await deps.changedNow(); } catch { now = null; }
     if (now === null) {
-      return { result: null, error, writes: [], violation: "the changes could not be read after the call failed, so they were left in place" };
+      return { result: null, error, writes: [], violation: "the changes could not be read after the call failed, so they were left in place", ...(usage ? { usage } : {}) };
     }
     // As on the Mac (`RepairScopeGuard.check(since:)`), only paths that became dirty during the call are the agent's:
     // a path already dirty before it is the user's and is never attributed (or reverted). With no snapshot, every
@@ -47,7 +61,7 @@ export async function guardedAgentCall<R extends AgentWrites>(deps: GuardedCallD
     const before = deps.before;
     const writes = before === null ? now : now.filter((p) => !wasDirtyBefore(p, before));
     // Nothing is known about which file the agent wrote, so no file is "created" by it: an untracked file is kept.
-    return { result: null, error, writes, violation: await deps.check(writes, deps.before, []) };
+    return { result: null, error, writes, violation: await deps.check(writes, deps.before, []), ...(usage ? { usage } : {}) };
   }
   const writes = result.changedPaths ?? [];
   return { result, error: null, writes, violation: await deps.check(writes, deps.before, result.createdPaths ?? []) };

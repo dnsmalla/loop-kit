@@ -52,6 +52,12 @@ export type CoreFetch = Pick<CoreClient, "request">;
 export type AgentRunReply = AgentWrites & { reply?: string; ran?: boolean; unresolvedSkills?: string[]; resultSubtype?: string | null; usage?: { costUsd?: number }; structured?: unknown; structuredError?: string };
 // `structured`: the agent's validated final answer when the request carried an `outputSchema` (API 171).
 
+/** The cost to book for an agent call, whether it answered or only the core reported what it spent on the failure. */
+function costOfAgentCall(result: AgentRunReply | null, reported?: { costUsd?: number }): { usage?: { costUsd: number } } {
+  const cost = result?.usage?.costUsd ?? reported?.costUsd;
+  return typeof cost === "number" ? { usage: { costUsd: cost } } : {};
+}
+
 
 export interface StageExecContext {
   /** Absolute root of the project the run started in. */
@@ -452,13 +458,13 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
     },
   });
   const stop = stopReason(g);
-  if (g.result === null || stop !== null) return haltOn(ctx, halt, g.violation, stop);
+  if (g.result === null || stop !== null) return { ...haltOn(ctx, halt, g.violation, stop), ...costOfAgentCall(g.result, g.usage) };
   if (writesTests) await logPinnedDefects(ctx, g.writes.filter((p) => halt.createdTestsByStage?.get(s.id)?.has(p)));
   // Before the report check: a step whose skill is missing never ran, and "no report" would hide why.
   if (g.result.unresolvedSkills?.length) return skillResult(g.result);
   // A succeeded agent call that did not write its report is a failed stage, not a pass on the file just deleted.
   if (report && !wroteReport(g.result, report)) {
-    return { ok: false, output: `the report was not written: ${report}. The stage failed instead of reading an older report.` };
+    return { ok: false, output: `the report was not written: ${report}. The stage failed instead of reading an older report.`, ...costOfAgentCall(g.result) };
   }
   const result = skillResult(g.result);
   if (!result.ok) return result;
@@ -862,8 +868,8 @@ async function repairStage(ctx: StageExecContext, s: LoopStage, output: string, 
     return { ok: false, output: g.violation ?? "", undoneWrites: undo.paths };
   }
   const stop = stopReason(g);
-  if (g.result === null || stop !== null) return haltOn(ctx, halt, g.violation, stop);
-  return { ok: agentCompleted(g.result), output: g.result.reply ?? "", ...(typeof g.result.usage?.costUsd === "number" ? { usage: { costUsd: g.result.usage.costUsd } } : {}) };
+  if (g.result === null || stop !== null) return { ...haltOn(ctx, halt, g.violation, stop), ...costOfAgentCall(g.result, g.usage) };
+  return { ok: agentCompleted(g.result), output: g.result.reply ?? "", ...costOfAgentCall(g.result) };
 }
 
 type ExistingFile = { state: "ok"; text: string } | { state: "missing" } | { state: "error"; message: string };
@@ -1012,6 +1018,8 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
   return {
     async runStage(s, prior, loopback) {
       let r: StageRunResult;
+      // The command line belongs before the work: a long agent call must be visible while it runs, not only after it ends.
+      ctx.log(`$ ${s.name}`);
       try {
         r = judgeLint(halt, s, await runOneStage(ctx, s, loop, prior, halt, loopback));
       } catch (e) {
@@ -1020,7 +1028,6 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
         // An infrastructure throw is not a verdict on the code: end the run as an error, before any repair agent is paid.
         if (!halt.reason) { halt.reason = `${s.name} failed: ${message}; the run stopped`; halt.isError = true; }
       }
-      ctx.log(`$ ${s.name}`);
       ctx.log(r.output);
       ctx.log("");
       // A Plan that answered no-change ends the run, but only when the run holds no code change at all: not from Plan,
