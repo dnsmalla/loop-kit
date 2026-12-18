@@ -1388,3 +1388,15 @@ test("re-verify: an early pass (endAfter) still runs the checks a previous write
 test("no-change: a cancelled run is aborted, not no_change", () => {
   assert.equal(runStatusCode({ passed: false, noChange: "x", cancelled: true }), "aborted");
 });
+
+test("human mode: a code step with reviewAfter false gets no AI step review, also inside a Verify group", async () => {
+  let reviews = 0;
+  const out = await runNativeLoop(cfg3([code("impl", "Implement", { reviewAfter: false }), verify]), base({
+    async runStage() { return { ok: true, output: "", changedPaths: ["a"] }; },
+    repair: noRepair,
+    snapshotBefore: async () => ({ tree: "t" }),
+    reviewStep: async () => { reviews += 1; return { verdict: "approve", findings: "" }; },
+  }));
+  assert.equal(out.passed, true);
+  assert.equal(reviews, 0);
+});

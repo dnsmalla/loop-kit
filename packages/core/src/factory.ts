@@ -575,8 +575,21 @@ const MODE_ROLES: Record<Exclude<RunMode, "full" | "rework">, readonly FactoryRo
   check: ["verify", "review", "reviewGate"],
 };
 
-/** The Factory loop's config narrowed to the stages one run mode runs. Never mutates `base`. */
+/**
+ * The Factory loop's config narrowed to the stages one run mode runs. Never mutates `base`. In Human mode (the Final
+ * review switch) the person reviews the MR, so the run's copy also drops the AI Review step, the Review gate and every
+ * AI step review; the saved process keeps them, so switching back to Auto restores them.
+ */
 export function configFor(mode: RunMode, base: LoopEngineConfig): LoopEngineConfig {
+  const copy = modeConfig(mode, base);
+  if (base.reviewMode !== "human") return copy;
+  copy.stages = copy.stages
+    .filter((s) => { const role = factoryRole(s); return role !== "review" && role !== "reviewGate"; })
+    .map((s) => ({ ...s, reviewAfter: false }));
+  return copy;
+}
+
+function modeConfig(mode: RunMode, base: LoopEngineConfig): LoopEngineConfig {
   const copy = structuredClone(base);
   // decodeConfig already caps a stored count (the old default 10 reads as 3); this covers a config built without it.
   copy.maxIterations = clampIterations(copy.maxIterations);
