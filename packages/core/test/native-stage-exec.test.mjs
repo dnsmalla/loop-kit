@@ -970,6 +970,19 @@ test("Conform may not change code the batch did not touch, and is not paid for w
   assert.match(skipped.output, /changed no code/);
 });
 
+test("a failed Conform runs again and is told why, once; no repair agent runs, since it would not be held to the batch", async () => {
+  const r = conformRun(modDiff, { changedPaths: ["src/other.py"] });
+  await r.deps.runStage(r.apply, []);
+  const refused = await r.deps.runStage(r.conform, []);
+  const before = r.asked.length;
+  assert.equal((await r.deps.repair(r.conform, refused.output, 1)).ok, true);
+  assert.equal(r.asked.length, before);
+  await r.deps.runStage(r.conform, []);
+  assert.match(r.asked.at(-1)[1].body.message, /Your last try at this step failed[\s\S]*Conform changed src\/other\.py/);
+  await r.deps.runStage(r.conform, []);
+  assert.doesNotMatch(r.asked.at(-1)[1].body.message, /Your last try/);
+});
+
 test("Conform still runs without a diff when the host cannot give one", async () => {
   const r = conformRun(() => { throw new Error("git failed"); });
   await r.deps.runStage(r.apply, []);
