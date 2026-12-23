@@ -34,6 +34,7 @@ test("every run gets a folder with run.md, timings, log and the plan", async () 
   assert.match(files.get(`${dir}/run.md`), /Test\*\* — 65s · \$0\.12/);
   assert.match(files.get(`${dir}/run.md`), /\$ Test\nfailed/);
   assert.equal(files.get(`${dir}/REFACTOR.md`), "# Plan\n");
+  assert.match(files.get(`${dir}/README.md`), /^Run archive for Regression\.\n\n- run\.md .*\n- REFACTOR\.md\n$/);
 });
 
 test("an existing archive folder still receives run.md", async () => {

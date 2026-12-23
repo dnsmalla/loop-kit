@@ -113,7 +113,7 @@ export async function writeRunArchive(fs: RunArchiveFs, loop: LoopDefinition, ou
         copied.push(name);
       } catch { /* not produced by this loop */ }
     }
-    if (copied.length) await fs.write(`${dir}/README.md`, `Run archive for ${loop.name}.\\n\\n- run.md — summary, timings and full log\\n${copied.map((n) => `- ${n}`).join("\\n")}\\n`, { expected_hash: null });
+    if (copied.length) await fs.write(`${dir}/README.md`, `Run archive for ${loop.name}.\n\n- run.md — summary, timings and full log\n${copied.map((n) => `- ${n}`).join("\n")}\n`, { expected_hash: null });
     return dir;
   } catch { return null; }
 }
