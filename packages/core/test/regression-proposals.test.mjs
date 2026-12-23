@@ -8,6 +8,7 @@ const step = (over = {}) => ({ id: "t", name: "Verify", kind: "shellCommand", co
 const out = (ok, output, stage = step()) => ({ stage, ok, output });
 const run = (stages, over = {}) => ({ passed: true, iterationsUsed: 1, stages, iterations: [], failedStage: null, statusSummary: "", ...over });
 const FAILED = "FAILED tests/test_tax.py::test_jp - assert 1 == 2\n1 failed";
+const TAX_TESTS = "class TestTax:\n    def test_jp(self):\n        assert tax(1) == 1\n";
 
 function memFs(files = {}) {
   const map = new Map(Object.entries(files));
@@ -37,6 +38,8 @@ test("the check runs the one test with the step's own runner, and nothing else o
   assert.deepEqual(singleTestCommand("cd app && ruff check . && uv run pytest -q tests", "tests/test_a.py::test_x[1-a]"), { verify: "cd app && uv run pytest 'tests/test_a.py::test_x[1-a]'", file: "app/tests/test_a.py" });
   assert.equal(singleTestCommand("source .venv/bin/activate && python3 -m pytest", "t.py::x").verify, "source .venv/bin/activate && python3 -m pytest 't.py::x'");
   assert.equal(singleTestCommand("uv run --with pytest pytest -q", "t.py::x").verify, "uv run --with pytest pytest 't.py::x'");
+  for (const setup of ["pip install pytest", "python3 -m pip install -q pytest", "uv add pytest", "command -v pytest"]) assert.equal(singleTestCommand(`${setup} && pytest -q`, "t.py::x").verify, "pytest 't.py::x'", setup);
+  assert.equal(singleTestCommand("pip install pytest && make test", "t.py::x"), null);
   assert.equal(singleTestCommand("npm test", "t.py::x"), null);
   assert.equal(singleTestCommand("(cd app; pytest)", "t.py::x"), null);
   // The name comes from test output: nothing in it may end the quotes or point outside the repository's own files.
@@ -44,7 +47,7 @@ test("the check runs the one test with the step's own runner, and nothing else o
 });
 
 test("a suggestion waits in the inbox as a normal check file; nothing is added to the checks that run", async () => {
-  const fs = memFs({ "code/shop/app/tests/test_tax.py": "" });
+  const fs = memFs({ "code/shop/app/tests/test_tax.py": TAX_TESTS });
   const outcome = run([out(false, FAILED), out(true, "3 passed")]);
   const log = await suggest(fs, outcome);
   assert.deepEqual(waiting(fs), [`${PROPOSED_CHECKS_DIR}/test-jp-tests-test-tax-py.md`]);
@@ -56,18 +59,20 @@ test("a suggestion waits in the inbox as a normal check file; nothing is added t
 
 test("no suggestion for a check the project has, a test only the run's branch has, or more than a few per run", async () => {
   const outcome = run([out(false, FAILED), out(true, "")]);
-  const has = memFs({ "code/shop/app/tests/test_tax.py": "", [`${REGRESSIONS_DIR}/tax.md`]: checkFileText({ title: "Tax", verify: "cd app && uv run pytest 'tests/test_tax.py::test_jp'", why: "" }) });
+  const has = memFs({ "code/shop/app/tests/test_tax.py": TAX_TESTS, [`${REGRESSIONS_DIR}/tax.md`]: checkFileText({ title: "Tax", verify: "cd app && uv run pytest 'tests/test_tax.py::test_jp'", why: "" }) });
   await suggest(has, outcome);
   assert.deepEqual(waiting(has), []);
-  const branchOnly = memFs();
-  await suggest(branchOnly, outcome);
-  assert.deepEqual(waiting(branchOnly), []);
-  const many = memFs({ "code/shop/app/tests/test_tax.py": "" });
+  for (const files of [{}, { "code/shop/app/tests/test_tax.py": "def test_jp_old():\n    pass\n" }]) {
+    const branchOnly = memFs(files); // the file, or only the test in a file that is already there, is new on the branch
+    await suggest(branchOnly, outcome);
+    assert.deepEqual(waiting(branchOnly), []);
+  }
+  const many = memFs({ "code/shop/app/tests/test_tax.py": Array.from({ length: 9 }, (_, i) => `def test_${i}(): ...`).join("\n") });
   await suggest(many, run([out(false, Array.from({ length: 9 }, (_, i) => `FAILED tests/test_tax.py::test_${i} - x`).join("\n")), out(true, "")]));
   assert.equal(waiting(many).length, MAX_PROPOSED_PER_RUN);
 });
 
 test("a folder that cannot be written is a log line, never a failed run", async () => {
-  const fs = { ...memFs({ "code/shop/app/tests/test_tax.py": "" }), async write() { throw new Error("read-only"); } };
+  const fs = { ...memFs({ "code/shop/app/tests/test_tax.py": TAX_TESTS }), async write() { throw new Error("read-only"); } };
   assert.deepEqual(await suggest(fs, run([out(false, FAILED), out(true, "")])), ["regression checks could not be suggested: read-only"]);
 });

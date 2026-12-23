@@ -18,6 +18,8 @@ export const MAX_PROPOSED_PER_RUN = 3;
 const TEST_ID = /^([\w.][\w./-]*\.py)::[\w:.,=+[\]-]+$/;
 const KEEPS_SHELL_STATE = /^(?:cd|export|source|\.)\s/;
 const PYTEST_CALL = /^(?:.*\s)?(?:\S*\/)?(?:pytest|py\.test)(?=\s|$)/;
+/** Names pytest without running it: `pip install pytest && pytest`, `command -v pytest && pytest`. */
+const NOT_A_CALL = /\b(?:install|add)\s|^(?:command|which|type|echo)\s/;
 
 /**
  * The command that runs `test` alone, built from the test step's own command, and the test's file from the folder that
@@ -27,13 +29,20 @@ const PYTEST_CALL = /^(?:.*\s)?(?:\S*\/)?(?:pytest|py\.test)(?=\s|$)/;
 export function singleTestCommand(command: string, test: string): { verify: string; file: string } | null {
   const id = TEST_ID.exec(test);
   const parts = command.split("&&").map((p) => p.trim());
-  const at = parts.findIndex((p) => PYTEST_CALL.test(p));
+  const at = parts.findIndex((p) => PYTEST_CALL.test(p) && !NOT_A_CALL.test(p));
   if (!id || at < 0) return null;
   const setup = parts.slice(0, at).filter((p) => KEEPS_SHELL_STATE.test(p));
   const kept = [...setup, PYTEST_CALL.exec(parts[at])![0]];
   if (kept.some((p) => /[|;()\r\n]/.test(p))) return null;
   const dirs = setup.filter((p) => p.startsWith("cd ")).map((p) => p.slice(3).trim().replace(/^(["'])(.*)\1$/, "$2"));
   return { verify: `${kept.join(" && ")} '${test}'`, file: [...dirs, id[1]].join("/") };
+}
+
+/** True when the test's file is in the main work tree and names the test: a run often adds one to a file that is already there. */
+async function hasTest(fs: Pick<RegressionFs, "read">, path: string, test: string): Promise<boolean> {
+  const name = test.replace(/\[.*$/, "").split("::").pop()!;
+  const r = await fs.read(path, 2_000_000).catch(() => null);
+  return r?.status === "ok" && typeof r.text === "string" && r.text.split(/\W+/).includes(name);
 }
 
 /** Tests that failed in a test step of a passed run and no longer fail when that step last ran, in order of failure. */
@@ -68,8 +77,7 @@ export async function suggestRegressionChecks(fs: RegressionFs & Pick<FsApi, "cr
       const single = singleTestCommand(command, test);
       const name = `${checkSlug(test.split("::").reverse().join(" "))}.md`; // the test's name first: a long path must not push it out
       if (!single || known.has(single.verify) || waiting.has(name)) continue;
-      const exists = await fs.read(workPrefix ? `${workPrefix}/${single.file}` : single.file, 1).then(() => true, () => false);
-      if (!exists) continue;
+      if (!(await hasTest(fs, workPrefix ? `${workPrefix}/${single.file}` : single.file, test))) continue;
       await createSelfImprovementFolder(fs); // claims the folder for this project, as every writer of it does
       await ensureDir(fs, PROPOSED_CHECKS_DIR);
       const why = `This test failed during a run of the Loop "${loopName}" and passed at the end of it.`;
