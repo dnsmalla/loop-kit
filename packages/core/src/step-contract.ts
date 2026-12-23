@@ -18,8 +18,6 @@ export interface SkillResultInput {
   inputPath?: string;
   /** Changed or created code paths outside the input path, and whether each is only an import update. */
   outside?: { path: string; importOnly: boolean }[];
-  /** Conform only: the files the batch changed, when known. It may change no other code. */
-  batchFiles?: readonly string[];
 }
 
 const PLANNER = "skills/refactor-planner";
@@ -110,12 +108,10 @@ function checkPlannerScope(plan: string, scope: string): string | null {
   return null;
 }
 
-/** Conform works on the batch's own changes: a file the batch did not touch is out of its reach. */
-function checkBatchFiles(input: SkillResultInput): string | null {
-  if (input.skillId !== CONFORM || !input.batchFiles) return null;
-  const batch = new Set(input.batchFiles.map(normal));
-  const bad = [...input.changedPaths, ...input.createdPaths].find((p) => isCodePath(p) && !batch.has(normal(p)));
-  return bad === undefined ? null : `Conform changed ${normal(bad)}, which the batch did not touch; undo that change`;
+/** The code files among `written` that the batch did not change: out of Conform's reach. */
+export function outsideBatch(batchFiles: readonly string[], written: readonly string[]): string[] {
+  const batch = new Set(batchFiles.map(normal));
+  return written.filter(isCodePath).map(normal).filter((p) => !batch.has(p));
 }
 
 /** Scope rules for a Loop with an input path. Applied to edited prompts too: they guard writes, not the reply's format. */
@@ -152,5 +148,5 @@ export async function checkSkillResult(input: SkillResultInput): Promise<string 
   // call with no text, so "no reply" is a failure only for the skills whose contract is a reply.
   if (REPLY_SKILLS.has(input.skillId) && input.reply.trim() === "") return "the agent returned no reply";
   const structural = input.structured === false ? null : await checkStructure(input);
-  return structural ?? checkBatchFiles(input) ?? checkScope(input);
+  return structural ?? checkScope(input);
 }

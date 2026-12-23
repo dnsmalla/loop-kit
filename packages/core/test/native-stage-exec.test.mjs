@@ -942,9 +942,9 @@ test("Conform gets the diff of the batch, measured from before Apply first ran, 
   assert.match(message, /Its added lines \(\+\) are the only lines you may fix/);
   assert.match(message, /\+badName = 1/);
   assert.deepEqual(r.since(), ["tree1"]);
-  await r.deps.runStage(r.apply, []); // the next batch starts from its own tree
+  await r.deps.runStage(r.apply, []); // the next batch starts from its own tree (tree2 was Conform's own restore point)
   await r.deps.runStage(r.conform, []);
-  assert.deepEqual(r.since(), ["tree1", "tree2"]);
+  assert.deepEqual(r.since(), ["tree1", "tree3"]);
 });
 
 test("Conform may not change code the batch did not touch, and is not paid for when the batch changed no code", async () => {
@@ -953,6 +953,15 @@ test("Conform may not change code the batch did not touch, and is not paid for w
   const refused = await other.deps.runStage(other.conform, []);
   assert.equal(refused.ok, false);
   assert.match(refused.output, /^Conform changed src\/other\.py, which the batch did not touch/);
+  // Undone at once, to the tree from just before Conform: left there, the next try's diff would hold it as the batch's own.
+  const restored = (r) => r.calls.filter(([c]) => c === "loop_worktree_restore").map(([, a]) => a.tree);
+  assert.deepEqual(restored(other), ["tree2"]);
+  const failed = conformRun(modDiff, { changedPaths: ["src/other.py"], resultSubtype: "error_during_execution" });
+  await failed.deps.runStage(failed.conform, []); // no Apply ran: no batch to hold it to
+  assert.deepEqual(restored(failed), []);
+  await failed.deps.runStage(failed.apply, []);
+  await failed.deps.runStage(failed.conform, []);
+  assert.equal(restored(failed).length, 1, "a call that failed leaves its edits too");
   const none = conformRun({ text: "", truncated: false, files: ["llm-doc/loop/refactor/REFACTOR.md"] });
   await none.deps.runStage(none.apply, []);
   const before = none.asked.length;

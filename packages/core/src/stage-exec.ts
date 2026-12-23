@@ -33,7 +33,7 @@ import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } 
 import { hasReviewFixes, reviewFixOrder, planWithReviewFixes, planWithoutReviewFixes, reviewTasks } from "./plan-review.ts";
 import { skillNotFoundText } from "./required-skills.ts";
 import { noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
-import { checkSkillResult, isCodePath, planFiles } from "./step-contract.ts";
+import { checkSkillResult, isCodePath, outsideBatch, planFiles } from "./step-contract.ts";
 import { AGENT_TRANSPORT_GRACE_MS, changedPathsNow, dirtyBefore, guardProtected, haltOn, normaliseRel, runChangesNow, stopReason, wroteReport } from "./stage-guard.ts";
 import { buildTestMap, cdArg, detectTestStructure, ledgerDiff, parseTestResults, readLedger, writeLedger, writeTestMap, writeTestStructure, type TestStructure } from "./testmap.ts";
 import { reviewModeOf, STEP_REVIEWS_FILE } from "./review.ts";
@@ -378,7 +378,8 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   if (outputPath) parts.push(`Output path: ${outputPath}`);
   if (scoped) parts.push(`Input path: ${inputPath} (relative to the repository root). Work ONLY on code under this path: every file you plan, cover, move or edit must be inside it. Code outside it may change only by import or reference updates that a move inside it requires.`);
   // Conform fixes only the lines the batch changed (owner decision 2026-12-23), so it gets them; with none there is no call to pay for.
-  const batch = s.skillId === "skills/refactor-conform" ? await batchDiff(ctx, halt.applyTree) : null;
+  const beforeConform = s.skillId === "skills/refactor-conform" ? await treeNow(ctx) : null;
+  const batch = beforeConform === null ? null : await batchDiff(ctx, halt.applyTree);
   if (batch && !batch.files.some(isCodePath)) return { ok: true, output: "The batch changed no code, so there was nothing to check against the rules." };
   if (batch) parts.push(batchDiffSection(batch));
   // The Review stage reviews the worktree diff, which the agent cannot run git to read (Phase A Task 9, 6f).
@@ -493,12 +494,18 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   if (report && !wroteReport(g.result, report)) {
     return { ok: false, output: `the report was not written: ${report}. The stage failed instead of reading an older report.`, ...costOfAgentCall(g.result) };
   }
+  const written = [...(g.result.changedPaths ?? []), ...(g.result.createdPaths ?? [])];
+  const reply = g.result.reply ?? "";
+  // Undone here, not left to a repair: the next try measures the batch again and would take a stray edit for the batch's own.
+  const stray = batch ? outsideBatch(batch.files, written) : [];
+  if (stray.length) {
+    await ctx.host("loop_worktree_restore", { runId: ctx.runId, tree: beforeConform });
+    return { ok: false, output: `Conform changed ${stray.join(", ")}, which the batch did not touch. All of its changes were undone; fix only the lines the batch changed.\n${reply}`, ...costOfAgentCall(g.result) };
+  }
   const result = skillResult(g.result);
   if (!result.ok) return result;
   // The stage keeps its own agent verdict; the skip is only reported in its output (and the run log).
   if (skippedProtected.length) result.output += `\nskipped protected file(s) (reverted): ${skippedProtected.join(", ")}`;
-  const reply = g.result.reply ?? "";
-  const written = [...(g.result.changedPaths ?? []), ...(g.result.createdPaths ?? [])];
   const outside = inputPath !== "" && REFACTOR_MOVE_SKILLS.has(s.skillId) ? await outsideInputPath(ctx, inputPath, written, plannedFiles) : undefined;
   const problem = await checkSkillResult({
     skillId: s.skillId,
@@ -510,7 +517,6 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
     exists: (rel) => fileExists(ctx, rel),
     inputPath,
     outside,
-    ...(batch ? { batchFiles: batch.files } : {}),
   });
   return problem === null ? result : { ...result, ok: false, output: `${problem}\n${reply}` };
 }
