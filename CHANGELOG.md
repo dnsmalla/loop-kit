@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Autotasks: removed the folder and skill picker helpers (`folders.ts`, `skills.ts`). No Auto Task reads an input folder, an
+  output folder or a skill, and llm-ide no longer shows those settings.
 - Core: Refactor Conform gets the diff of the batch just applied and may fix only its added lines. Changing code in a file the
   batch did not touch undoes Conform's changes and fails the step; Conform then runs again and is
   told why, with no repair agent. A batch that changed no code skips it.

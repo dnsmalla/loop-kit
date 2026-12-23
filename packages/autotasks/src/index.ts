@@ -6,7 +6,5 @@ export * from "./run-custom.ts";
 export * from "./read-only.ts";
 export * from "./prompt-templates.ts";
 export * from "./usage.ts";
-export * from "./folders.ts";
-export * from "./skills.ts";
 export * from "./lock.ts";
 export * from "./custom.ts";
