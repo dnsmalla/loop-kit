@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateArtifact } from "../src/artifact.ts";
+import { checksOnlyLlmDoc, evaluateArtifact, indexedPages } from "../src/artifact.ts";
+import { DEFAULT_LOOP_SPECS } from "../src/defaults.ts";
 
 function mem(files) {
   return {
@@ -158,4 +159,42 @@ test("artifact check fails a file too large to count and a listing that was cut"
   const many = mem(Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`docs/f${i}.md`, "x"])));
   const cut = await evaluateArtifact(many, { lineLimits: [{ glob: "**/*.md", maxLines: 5 }] }, [], { repoPrefix: "", projectPrefix: "" });
   assert.match(cut.failures.join("\n"), /listing was cut/);
+});
+
+const defaultCheck = (loopKey, stageKey) => {
+  const { stages } = DEFAULT_LOOP_SPECS.find((l) => l.defaultKey === loopKey).config;
+  return { stages, step: stages.find((s) => s.defaultKey === stageKey) };
+};
+
+test("Doc Check fails until every page the index lists is written; a removed area needs none", async () => {
+  const { stages, step } = defaultCheck("docs", "doc-check");
+  const index = "## Areas\n### Overview → `overview.md`\n### Core → `core.md`\n### Old (removed) → `old.md`\n";
+  const run = (files) => evaluateArtifact(mem({ "llm-doc/loop/docs/INDEX.md": index, ...files }), step.check, stages, ROOTS);
+  assert.deepEqual((await run({ "llm-doc/loop/docs/overview.md": "x" })).failures, ["missing: llm-doc/loop/docs/core.md"]);
+  assert.equal((await run({ "llm-doc/loop/docs/overview.md": "x", "llm-doc/loop/docs/core.md": "x" })).passed, true);
+  assert.match((await run({ "llm-doc/loop/docs/INDEX.md": "# Docs\n" })).failures.join(), /lists no page/);
+  assert.deepEqual(indexedPages("### A → [`a.md`](a.md)\n### B -> llm-doc/x/b.md\n", "llm-doc/x"), ["llm-doc/x/a.md", "llm-doc/x/b.md"]);
+  assert.deepEqual(indexedPages("### Removed-item cleanup → `cleanup.md`\n### Old → `old.md` (removed)\n", "d"), ["d/cleanup.md"], "removed is a mark, not a word in the name");
+});
+
+test("a repair cannot pass Doc Check by dropping the row of a page that was never written", async () => {
+  const { stages, step } = defaultCheck("docs", "doc-check");
+  const listed = new Set();
+  const run = (index) => evaluateArtifact(mem({ "llm-doc/loop/docs/INDEX.md": index, "llm-doc/loop/docs/a.md": "x" }), step.check, stages, ROOTS, listed);
+  assert.equal((await run("### A → `a.md`\n### B → `b.md`\n")).passed, false);
+  assert.match((await run("### A → `a.md`\n")).failures.join(), /^missing: llm-doc\/loop\/docs\/b\.md \(the index listed it earlier/);
+});
+
+test("Plan Check holds the plan's area files to the line limit too", async () => {
+  const { stages, step } = defaultCheck("plan", "plan-check");
+  const files = { "llm-doc/loop/plan/INDEX.md": "x", "llm-doc/loop/plan/PLAN.md": "x", "llm-doc/loop/plan/areas/A1-big.md": "l\n".repeat(400) };
+  assert.deepEqual((await evaluateArtifact(mem(files), step.check, stages, ROOTS)).failures, ["llm-doc/loop/plan/areas/A1-big.md: 401 lines (limit 250)"]);
+});
+
+test("only a check whose every output is under llm-doc/ confines its repair there", () => {
+  const { stages, step } = defaultCheck("plan", "plan-check");
+  assert.equal(checksOnlyLlmDoc(step, stages), true);
+  assert.equal(checksOnlyLlmDoc(step, stages.map((s) => ({ ...s, outputPath: s.outputPath ? "docs/PLAN.md" : null }))), false);
+  assert.equal(checksOnlyLlmDoc({ ...step, check: { requiredPaths: ["src/a.py"] } }, stages), false);
+  assert.equal(checksOnlyLlmDoc({ ...step, kind: "shellCommand" }, stages), false);
 });

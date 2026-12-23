@@ -12,7 +12,7 @@ import type { FsApi } from "./types/fs.ts";
 import type { CoreClient } from "./types/core.ts";
 import { agentRunSucceeded } from "./agent-run.ts";
 import { guardedAgentCall, type AgentWrites, type GuardedCallOutcome } from "./agent-call.ts";
-import { evaluateArtifact } from "./artifact.ts";
+import { checksOnlyLlmDoc, evaluateArtifact } from "./artifact.ts";
 import { ROADMAP_CONTRACT, checkRoadmap } from "./refactor-areas.ts";
 import { TEST_PLAN_PATH, mergeTestPlan, writeTestPlan } from "./test-plan.ts";
 import { runCodeGraph, type GraphDoc } from "./codegraph.ts";
@@ -104,6 +104,8 @@ export interface HaltState {
    *  without loopback), added to by its fix rounds. Those rounds may edit them; they are untracked by then, so the
    *  snapshot before the call would otherwise count them as the user's own edits. Another step's files stay guarded. */
   createdTestsByStage?: Map<string, Set<string>>;
+  /** Every page the doc index has listed in this run, so a repair cannot pass Doc Check by removing a row. */
+  listedPages?: Set<string>;
   /** Factory only: Plan's finding when it answered no-change (the run then ends as "nothing to do"). */
   planNoChange?: string;
   /** Factory only: the last passed Implement step's changed paths, for Human mode's Test gaps skip rule. */
@@ -747,11 +749,11 @@ async function runGraph(ctx: StageExecContext, s: LoopStage, prefix: string, tar
   return { ok: r.passed, output: r.output };
 }
 
-async function runArtifact(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, prefix: string): Promise<StageRunResult> {
+async function runArtifact(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, prefix: string, halt: HaltState): Promise<StageRunResult> {
   if (!s.check) return { ok: false, output: "This artifact stage has no check configuration." };
   // A worktree run must not accept a stale file from the main tree, so the project-root fallback is off there.
   const check = ctx.runId !== null ? { ...s.check, projectRootFallback: false } : s.check;
-  const r = await evaluateArtifact(ctx.fs, check, target.config.stages, { repoPrefix: prefix, projectPrefix: "" });
+  const r = await evaluateArtifact(ctx.fs, check, target.config.stages, { repoPrefix: prefix, projectPrefix: "" }, (halt.listedPages ??= new Set()));
   if (r.passed && procOf(s) === "check.refactor-plan") {
     // Same root as the check's plan (the worktree's, never the main tree's); a missing plan was already accepted above.
     const plan = await readPlanText(ctx);
@@ -771,7 +773,7 @@ export async function runOneStage(ctx: StageExecContext, s: LoopStage, target: L
   if (s.kind === "testMap") return runTestMap(ctx, s, prefix, prior, target);
   if (s.kind === "testPrune") return runTestPruneStage(ctx, prefix, target);
   if (s.kind === "codeGraph") return runGraph(ctx, s, prefix, target);
-  if (s.kind === "artifactCheck") return runArtifact(ctx, s, target, prefix);
+  if (s.kind === "artifactCheck") return runArtifact(ctx, s, target, prefix, halt);
   throw new Error(`“${s.name}” is a ${s.kind} stage; this native runner executes shell, empty Regression, skill and artifact-check stages`);
 }
 
@@ -842,7 +844,7 @@ async function repairStage(ctx: StageExecContext, s: LoopStage, output: string, 
     before,
     call: () => ctx.core.request<AgentRunReply>("/kb/loop/agent-run", {
       // agentRunBody carries the stage's write scope (a refactor's input path), which the repair must keep to.
-      method: "POST", body: { ...agentRunBody({ message: message.join("\n\n"), stage: s, repoRoot: ctx.runRoot, timeoutMs: repairMs, projectRoot: ctx.projectRoot, llmDocExists: false }), skills: [], model: target.config.repairModel ?? undefined, ...(isFactoryLoop(target) ? { denyWrite: ".factory" as const } : {}) },
+      method: "POST", body: { ...agentRunBody({ message: message.join("\n\n"), stage: s, repoRoot: ctx.runRoot, timeoutMs: repairMs, projectRoot: ctx.projectRoot, llmDocExists: false }), ...(checksOnlyLlmDoc(s, target.config.stages) ? { writeScope: "llm-doc" as const } : {}), skills: [], model: target.config.repairModel ?? undefined, ...(isFactoryLoop(target) ? { denyWrite: ".factory" as const } : {}) },
       timeoutMs: repairMs + AGENT_TRANSPORT_GRACE_MS,
       signal: ctx.signal,
     }),

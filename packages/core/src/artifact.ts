@@ -94,10 +94,36 @@ async function verdictFailures(fs: ArtifactFs, verdict: unknown, prefix: string)
   return [];
 }
 
+/** The step an output rule names: by its process, then by the built-in key, then by skill. */
+function siblingStep(stages: readonly LoopStage[], key: string, skill?: string | null): LoopStage | undefined {
+  const p = PROCESS_OF_KEY[key];
+  return (p ? stages.find((s) => procOf(s) === p) : undefined) ?? stages.find((s) => s.defaultKey === key) ?? (skill ? stages.find((s) => s.skillId === skill) : undefined);
+}
+
+/** Whether a check judges only files under `llm-doc/` (the plan and doc checks): its repair then has no reason to write elsewhere. */
+export function checksOnlyLlmDoc(s: LoopStage, stages: readonly LoopStage[]): boolean {
+  const check = s.kind === "artifactCheck" ? s.check as ArtifactCheck | null : null;
+  if (!check?.outputRules?.length || check.requiredPaths?.length || check.lineLimits?.length || check.citationGlobs?.length || check.verdict) return false;
+  return check.outputRules.every((r) => /^llm-doc(\/|$)/.test(trimPath(siblingStep(stages, r.stage, r.skillId)?.outputPath ?? "")));
+}
+
+/** A page row of the doc index: `### <area> → `<page>.md``. */
+const PAGE_ROW = /^#{2,4}\s+(.*?)\s*(?:→|->)\s*[`[(]*([^`\]()\s]+\.md)/;
+
+/** `removed` as a mark at the end of an area's name or after its page, not a word in the name ("Removed-item cleanup"). */
+const REMOVED_MARK = /\bremoved[)\]`*]*\s*$/i;
+
+/** The pages a doc index lists, relative to the doc folder; an area marked `removed` needs no page. */
+export function indexedPages(index: string, docDir: string): string[] {
+  const pages = index.split("\n").flatMap((l) => { const m = PAGE_ROW.exec(l); return m && !REMOVED_MARK.test(m[1]!) && !REMOVED_MARK.test(l.slice(m[0].length)) ? [trimPath(m[2]!)] : []; });
+  return [...new Set(pages.map((p) => (p.startsWith(`${docDir}/`) ? p : `${docDir}/${p}`)))];
+}
+
 export interface ArtifactRoots { repoPrefix: string; projectPrefix: string }
 export interface ArtifactResult { passed: boolean; failures: string[] }
 
-export async function evaluateArtifact(fs: ArtifactFs, check: ArtifactCheck, stages: readonly LoopStage[], roots: ArtifactRoots): Promise<ArtifactResult> {
+/** `listedPages` remembers, for one run, every page the doc index has listed: removing a row does not excuse a page never written. */
+export async function evaluateArtifact(fs: ArtifactFs, check: ArtifactCheck, stages: readonly LoopStage[], roots: ArtifactRoots, listedPages: Set<string> = new Set()): Promise<ArtifactResult> {
   const failures: string[] = [];
   // expand() stops at its limit: a cut listing must fail the check, not pass on the files it never saw.
   const expandAll = async (base: string, glob: string): Promise<string[]> => {
@@ -120,12 +146,9 @@ export async function evaluateArtifact(fs: ArtifactFs, check: ArtifactCheck, sta
     const p = procOf(st);
     if (p && KEY_OF_PROCESS[p]) outputs.set(KEY_OF_PROCESS[p], out);
   }
-  const sibling = (key: string, skill?: string | null) => {
-    const p = PROCESS_OF_KEY[key];
-    return (p ? stages.find((s) => procOf(s) === p) : undefined) ?? stages.find((s) => s.defaultKey === key) ?? (skill ? stages.find((s) => s.skillId === skill) : undefined);
-  };
+  const prefix = roots.repoPrefix ? `${roots.repoPrefix}/` : "";
   for (const rule of check.outputRules ?? []) {
-    const st = sibling(rule.stage, rule.skillId);
+    const st = siblingStep(stages, rule.stage, rule.skillId);
     // A rule whose step the loop does not have must fail, never pass on nothing (a loop built from the catalog can lack it).
     if (!st) { failures.push(`this check needs the ${rule.stage} step, and the loop has none`); continue; }
     const out = st.outputPath ? trimPath(st.outputPath) : "";
@@ -133,6 +156,8 @@ export async function evaluateArtifact(fs: ArtifactFs, check: ArtifactCheck, sta
     if (rule.shape === "file") {
       required.push(out);
       limits.push({ glob: out, maxLines: rule.maxLines });
+      // Detail files the step keeps beside its output (a plan's areas/) are held to the same limit.
+      if (rule.subGlob) limits.push({ glob: [...out.split("/").slice(0, -1), rule.subGlob].join("/"), maxLines: rule.maxLines });
       sectionTargets.push(out);
       if (rule.citations) citationGlobs.push(out);
     } else {
@@ -141,9 +166,20 @@ export async function evaluateArtifact(fs: ArtifactFs, check: ArtifactCheck, sta
         limits.push({ glob: `${out}/${rule.subGlob}`, maxLines: rule.maxLines, excludes: (rule.excludeStages ?? []).map((k) => outputs.get(k) ?? "").filter(Boolean) });
         if (rule.citations) citationGlobs.push(`${out}/${rule.subGlob}`);
       }
+      // Every page the doc index lists must have been written, or a run whose writer wrote nothing would pass.
+      const index = rule.stage === "doc-writer" ? outputs.get("doc-index") : undefined;
+      const text = index ? await fs.read(`${prefix}${index}`, 8_000_000).then((r) => r.text, () => null) : null;
+      if (text !== null) {
+        const pages = indexedPages(text, out);
+        if (pages.length === 0) failures.push(`${index}: lists no page (each area needs a heading like "### <area> → \`<page>.md\`")`);
+        for (const page of pages) listedPages.add(page);
+        for (const page of listedPages) {
+          if (pages.includes(page)) required.push(page);
+          else if (!(await exists(fs, `${prefix}${page}`))) failures.push(`missing: ${page} (the index listed it earlier in this run: write the page and keep its row)`);
+        }
+      }
     }
   }
-  const prefix = roots.repoPrefix ? `${roots.repoPrefix}/` : "";
   for (const p of required) {
     const rel = `${prefix}${p}`;
     const fallback = `${roots.projectPrefix ? `${roots.projectPrefix}/` : ""}${p}`;
