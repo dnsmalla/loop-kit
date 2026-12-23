@@ -228,3 +228,9 @@ test("an artifact rule whose step the loop does not have fails instead of passin
   assert.equal(r.passed, false);
   assert.match(r.failures[0], /doc-writer/);
 });
+
+test("a loop whose only blocking steps are skills warns that nothing checks the result", () => {
+  const warned = (...ids) => checkLoopStructure(mk(...ids), ENV).warnings.some((w) => /No step checks the result/.test(w.text));
+  assert.equal(warned("custom.skill"), true);
+  assert.equal(warned("custom.skill", "shell.test"), false);
+});

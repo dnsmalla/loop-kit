@@ -31,6 +31,9 @@ const checkIsEmpty = (c: unknown): boolean => {
   return !(list(k.requiredPaths) || list(k.outputRules) || list(k.lineLimits) || list(k.sectionRules) || list(k.citationGlobs) || k.verdict !== undefined);
 };
 
+/** A step that can judge the work: anything but a skill step (it passes when its agent call ends). */
+export const isCheckStep = (s: Pick<LoopStage, "kind">): boolean => s.kind !== "skill";
+
 export function checkLoopStructure(loop: LoopDefinition, env: StructureEnv): Structure {
   const out: Structure = { errors: [], warnings: [] };
   if (env.isFactory) return out;
@@ -96,6 +99,8 @@ export function checkLoopStructure(loop: LoopDefinition, env: StructureEnv): Str
   });
 
   if (!on.some((s) => s.severity === "blocking")) out.warnings.push({ text: "No step is a blocking gate, so this loop can never fail a run; it only reports." });
+  // A skill step passes when its agent call ends, whatever it wrote.
+  else if (!on.some((s) => s.severity === "blocking" && isCheckStep(s))) out.warnings.push({ text: "No step checks the result: a skill step passes as soon as its agent finishes. Add a test, command or file check after it." });
   return out;
 }
 
