@@ -67,6 +67,27 @@ export function parseCheck(text: string): Omit<FaultReport, "rel"> | null {
   return { prompt: fields.title?.trim() || verify, response: "", verify };
 }
 
+export interface CheckDraft { title: string; verify: string; why: string }
+
+/** A file name from the title: lower-case words joined by `-`, never empty. */
+export function checkSlug(title: string): string {
+  return title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "check";
+}
+
+/** The check file. Values are JSON strings, which the Loop's and the host's frontmatter readers both unquote. */
+export function checkFileText(d: CheckDraft, now = new Date()): string {
+  const why = d.why.trim();
+  return [
+    "---",
+    `title: ${JSON.stringify(d.title.trim())}`,
+    `verify: ${JSON.stringify(d.verify.trim())}`,
+    `added: ${now.toISOString().slice(0, 10)}`,
+    "---",
+    "",
+    why ? `${why}\n` : "Runs on every Loop Regression step. The command must exit 0 while the behaviour still works.\n",
+  ].join("\n");
+}
+
 export function parseFault(text: string): Omit<FaultReport, "rel"> | null {
   const fields = frontmatter(text);
   if (!fields) return null;

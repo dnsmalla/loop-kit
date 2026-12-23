@@ -18,6 +18,7 @@ import { LOOPBACK_STOPPED_CODE, loopbackRecord } from "./loopback.ts";
 import { runNativeLoop, runStatusCode, stepReviewNoteFor, type LoopRunOutcome, type ProgressEvent as RunProgressEvent } from "./runner.ts";
 import { autoShipKind, holdsForHuman, type AutoShipKind } from "./ship-model.ts";
 import { postSignal, runSignalPayload } from "./improve/signals.ts";
+import { suggestRegressionChecks } from "./regression-proposals.ts";
 import { createModelTracker } from "./step-model.ts";
 import { runLoopRequest, type LoopManualShip, type LoopRunFinished, type LoopRunHost, type LoopRunRequest } from "./run-manager-loop.ts";
 import { withBaselineFor } from "./loop-drivers.ts";
@@ -994,6 +995,7 @@ async function saveRecord(d: RunManagerDeps, run: ManagedRun, fs: FsApi, f: Fini
       holdRecord(d, fs, held, 1);
       throw e;
     }
+    await suggestRegressionChecks(fs, f.loop.name, f.outcome, repoPrefixFor(live.projectRoot, f.info.repo), (line) => appendLog(run, line));
     return { id: entry.id, startedAt: entry.startedAt };
   }
   appendLog(run, "The run's project is not open; its record is saved when you open it again.");

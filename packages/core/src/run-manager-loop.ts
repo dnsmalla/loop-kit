@@ -29,6 +29,7 @@ import { createModelTracker } from "./step-model.ts";
 import { createStageDeps, type CoreFetch, type HostInvoke, type StageExecContext } from "./stage-exec.ts";
 import { writeRunArchive } from "./summary.ts";
 import { postSignal, runSignalPayload } from "./improve/signals.ts";
+import { suggestRegressionChecks } from "./regression-proposals.ts";
 import { changedPathArgs, repoPrefixFor, runRoot, loopRunsInWorktree, type RunInfo } from "./worktree-run.ts";
 import type { LoopApprovalStatus } from "./approvals-model.ts";
 import type { RepoConfig } from "./kit/repo.ts";
@@ -430,6 +431,7 @@ async function settleOutcome(
     for (const rel of faultPathsFromOutput(failedRun?.output ?? "")) if (await reopenFault(fs, rel)) reopened += 1;
     if (reopened > 0) c.log(`reopened ${reopened} fixed fault(s).`);
   }
+  await suggestRegressionChecks(fs, target.name, outcome, repoPrefixFor(projectRoot, activeRun ? activeRun.repo : (p.workRoot ?? projectRoot)), c.log);
   if (activeRun && outcome.stages.some((o) => o.stage.skillId === FACTORY_INTAKE_SKILL)) {
     const copyAt = new Date(started);
     try {

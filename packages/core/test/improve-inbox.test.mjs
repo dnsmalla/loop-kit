@@ -1,7 +1,7 @@
 // Loop lessons and changes from another project, waiting in system/self-improvement/inbox (plan 2026-11-19, phase 5).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adoptInboxItem, dismissInboxItem, inboxSources, readLoopInbox } from "../src/improve/inbox.ts";
+import { adoptInboxItem, decideSuggestedCheck, dismissInboxItem, inboxSources, readLoopInbox, suggestedChecks } from "../src/improve/inbox.ts";
 import { loadLoops, saveLoops } from "../src/store.ts";
 import { initialProjectStore } from "../src/templates.ts";
 import { parseChangeLog, CHANGES_FILE } from "../src/improve/changes-log.ts";
@@ -95,7 +95,7 @@ test("dismiss only removes the item; an item with no match here cannot be adopte
 
 test("inbox sources come from the core; an older core or a bad name lists none", async () => {
   const core = { request: async (path) => { assert.match(path, /^\/kb\/agent\/self-improvement\/inbox\?workspaceRoot=%2Fp$/); return { sources: [{ name: SRC, projectName: "web-shop" }, { name: "../x" }] }; } };
-  assert.deepEqual(await inboxSources(core, "/p"), [{ name: SRC, projectName: "web-shop" }]);
+  assert.deepEqual(await inboxSources(core, "/p"), [{ name: SRC, projectName: "web-shop", checks: [] }]);
   assert.deepEqual(await inboxSources({ request: async () => { throw new Error("404"); } }, "/p"), []);
 });
 
@@ -130,4 +130,14 @@ test("a lesson for a gate step (factory-review / factory-intake) is refused as a
   assert.match(fs.map.get(`${IN}/lessons.json`), /Name the files you read/, "a refused lesson stays in the inbox");
   const after = await loadLoops(fs);
   assert.equal(after.store.loops.find((l) => l.id === loop.id).config.stages.find((s) => s.id === stage.id).promptAddendum ?? null, null);
+});
+
+test("checks this project's own runs suggest are listed apart from another project's, and decided through the core", async () => {
+  const check = { file: "test-jp.md", title: "tests/test_tax.py::test_jp", verify: "pytest 'tests/test_tax.py::test_jp'" };
+  const asked = [];
+  const core = { async request(path, o) { asked.push([path, o?.body]); return { sources: [{ name: SRC, projectName: "web-shop", regressions: [{ ...check, file: "theirs.md" }] }, { name: "loop-runs", projectName: "x", regressions: [check, { file: 1 }] }] }; } };
+  assert.deepEqual(suggestedChecks(await inboxSources(core, "/p")), [check]);
+  assert.deepEqual(suggestedChecks([]), []);
+  await decideSuggestedCheck(core, "/p", check.file, "adopt");
+  assert.deepEqual(asked.at(-1), ["/kb/agent/self-improvement/inbox", { repo: "/p", workspaceRoot: "/p", source: "loop-runs", kind: "regression", key: "test-jp.md", action: "adopt" }]);
 });

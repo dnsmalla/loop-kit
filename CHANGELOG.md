@@ -4,6 +4,8 @@
 
 - Core: Refactor Conform gets the diff of the batch just applied and may fix only its added lines. Code in a file the batch
   did not touch fails the step, and a batch that changed no code skips it.
+- Core: a passed run files the pytest tests that failed and recovered in it as suggested regression checks
+  (`regression-proposals.ts`), in the self-improvement inbox; a person accepts or dismisses each.
 - Core: a test ledger reads coloured test output; ANSI codes hid the results before.
 - Core: a Python, TypeScript or JavaScript file counts as tested by name only when a test imports it or names its path. A
   word that happened to match the file's name was enough before.

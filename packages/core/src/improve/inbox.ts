@@ -8,6 +8,7 @@ import type { LoopDefinition, LoopProjectStore } from "../model.ts";
 import { boundedLesson, decodeLessons, encodeLessons, SELF_IMPROVEMENT_DIR, type LessonEntry } from "../lessons.ts";
 import { saveLoops, loadLoops, type LoopFs } from "../store.ts";
 import type { CoreFetch } from "../stage-exec.ts";
+import { LOOP_RUNS_SOURCE } from "../regression-proposals.ts";
 import { applyChange, isPinnedGateStage, type ImprovementChange } from "./change.ts";
 import { appendChangeLines, changeLine, parseChangeLog, type ChangeLine } from "./changes-log.ts";
 
@@ -44,13 +45,30 @@ export function localLoopFor(store: LoopProjectStore, loopKey: string | null, st
   return store.loops.find((l) => (loopKey === null || l.defaultKey === loopKey) && (stageKey === null || l.config.stages.some((s) => s.defaultKey === stageKey))) ?? null;
 }
 
+/** A regression check a run of this project suggests: `file` is its key in the inbox, `verify` the command it would run. */
+export interface SuggestedCheck { file: string; title: string; verify: string }
+export interface InboxSourceInfo { name: string; projectName: string; checks: SuggestedCheck[] }
+
+const decodeChecks = (raw: unknown): SuggestedCheck[] => (Array.isArray(raw) ? raw : []).flatMap((r: unknown) => {
+  const c = (typeof r === "object" && r !== null ? r : {}) as Partial<Record<keyof SuggestedCheck, unknown>>;
+  return typeof c.file === "string" && typeof c.verify === "string" ? [{ file: c.file, title: typeof c.title === "string" ? c.title : c.file, verify: c.verify }] : [];
+});
+
+/** The checks this project's own runs suggest; those another project brought are decided in Project memory. */
+export const suggestedChecks = (sources: readonly InboxSourceInfo[]): SuggestedCheck[] => sources.find((s) => s.name === LOOP_RUNS_SOURCE)?.checks ?? [];
+
+/** Accept moves the check into the project's regression checks; both answers remove the suggestion. The core does the move. */
+export async function decideSuggestedCheck(core: CoreFetch, projectRoot: string, file: string, action: "adopt" | "dismiss"): Promise<void> {
+  await core.request("/kb/agent/self-improvement/inbox", { method: "POST", body: { repo: projectRoot, workspaceRoot: projectRoot, source: LOOP_RUNS_SOURCE, kind: "regression", key: file, action } });
+}
+
 /** Inbox sources from the core (it tidies the folder first); an older core or an unregistered folder lists none. */
-export async function inboxSources(core: CoreFetch, projectRoot: string): Promise<{ name: string; projectName: string }[]> {
+export async function inboxSources(core: CoreFetch, projectRoot: string): Promise<InboxSourceInfo[]> {
   try {
     const r = await core.request<{ sources?: unknown }>(`/kb/agent/self-improvement/inbox?${new URLSearchParams({ workspaceRoot: projectRoot }).toString()}`);
     if (!Array.isArray(r?.sources)) return [];
     return r.sources.flatMap((s) => (typeof s === "object" && s !== null && typeof (s as { name?: unknown }).name === "string" && SOURCE_RE.test((s as { name: string }).name)
-      ? [{ name: (s as { name: string }).name, projectName: String((s as { projectName?: unknown }).projectName ?? (s as { name: string }).name).slice(0, 100) }] : []));
+      ? [{ name: (s as { name: string }).name, projectName: String((s as { projectName?: unknown }).projectName ?? (s as { name: string }).name).slice(0, 100), checks: decodeChecks((s as { regressions?: unknown }).regressions) }] : []));
   } catch { return []; }
 }
 
