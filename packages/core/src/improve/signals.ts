@@ -11,16 +11,23 @@ import { NO_CHANGE_STATUS } from "../no-change.ts";
 export const LOOP_IMPROVE_MIN_API = 150;
 const FINDINGS_MAX = 2000;
 const TEXT_MAX = 20000;
+/** What the reviewer gets of a failed stage's output: the end, where a test run or a check says what failed. */
+const OUTPUT_TAIL = 1500;
 
 export interface RunFinishedPayload {
   statusCode: string;
+  statusSummary: string;
   passed: boolean;
   iterations: number;
   durationSeconds: number;
   costUsd: number | null;
-  stages: { name: string; ok: boolean }[];
+  /** `output`: the end of a failed stage's output. */
+  stages: { name: string; ok: boolean; output?: string }[];
   stepReviews: { stageName: string; verdict: string; attempts: number; findings: string }[];
   loopbackRounds: number;
+  /** Why the last loop-back happened and the findings it carried (the newest at the end); empty without one. */
+  loopbackReason: string;
+  loopbackFindings: string;
 }
 
 const cap = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
@@ -32,7 +39,7 @@ export function runSignalPayload(entryIn: LoopRunIndexEntry, recordIn: Record<st
   const record: Record<string, unknown> = isRecord(recordIn) ? recordIn : {};
   const stages = (Array.isArray(record.stages) ? record.stages : []).filter(isRecord).map((s) => ({
     name: typeof s.stageName === "string" ? s.stageName : "",
-    ok: isRecord(s.run) && s.run.exitCode === 0,
+    ...(isRecord(s.run) && s.run.exitCode === 0 ? { ok: true } : { ok: false, output: isRecord(s.run) && typeof s.run.stdout === "string" ? s.run.stdout.slice(-OUTPUT_TAIL) : "" }),
   }));
   const stepReviews = (Array.isArray(record.stepReviews) ? record.stepReviews : []).filter(isRecord).map((r) => ({
     stageName: typeof r.stageName === "string" ? r.stageName : "",
@@ -40,15 +47,20 @@ export function runSignalPayload(entryIn: LoopRunIndexEntry, recordIn: Record<st
     attempts: typeof r.attempts === "number" ? r.attempts : 0,
     findings: cap(typeof r.findings === "string" ? r.findings : "", FINDINGS_MAX),
   }));
-  const rounds = isRecord(record.loopback) && typeof record.loopback.rounds === "number" ? record.loopback.rounds : 0;
+  const loopback = isRecord(record.loopback) ? record.loopback : {};
   return {
     statusCode: typeof entry.statusCode === "string" ? entry.statusCode : "",
+    statusSummary: cap(typeof entry.statusSummary === "string" ? entry.statusSummary : "", FINDINGS_MAX),
     // A run held for a person passed all its checks and only waits for review; Plan finding nothing to do is a pass too.
     passed: entry.statusCode === "success" || entry.statusCode === "awaiting_review" || entry.statusCode === NO_CHANGE_STATUS,
     iterations: typeof entry.iterationsUsed === "number" ? entry.iterationsUsed : 0,
     durationSeconds: typeof entry.durationSeconds === "number" ? entry.durationSeconds : 0,
     costUsd: typeof record.costUsd === "number" && Number.isFinite(record.costUsd) ? record.costUsd : null,
-    stages, stepReviews, loopbackRounds: rounds,
+    loopbackRounds: typeof loopback.rounds === "number" ? loopback.rounds : 0,
+    loopbackReason: typeof loopback.reason === "string" ? loopback.reason : "",
+    loopbackFindings: typeof loopback.findings === "string" ? loopback.findings.slice(-FINDINGS_MAX) : "",
+    // Last: the longest part, and the review cuts a signal's text at its end.
+    stages, stepReviews,
   };
 }
 

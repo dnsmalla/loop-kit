@@ -16,14 +16,15 @@ const entry = { id: "e1", loopId: "L", loopName: "Loop", startedAt: "t", duratio
 test("runSignalPayload reads stages, step reviews and loopback from the record", () => {
   const record = {
     costUsd: 0.42,
-    stages: [{ stageName: "Plan", run: { exitCode: 0 } }, { stageName: "Verify", run: { exitCode: 1 } }],
+    stages: [{ stageName: "Plan", run: { exitCode: 0, stdout: "ok" } }, { stageName: "Verify", run: { exitCode: 1, stdout: `${"y".repeat(2000)}ImportError: x` } }],
     stepReviews: [{ stageName: "Plan", verdict: "changes", attempts: 2, findings: "x".repeat(3000), reason: "r" }],
-    loopback: { rounds: 3, findings: "f" },
+    loopback: { rounds: 3, reason: "tests", findings: "f" },
   };
   const p = runSignalPayload(entry, record);
   assert.deepEqual({ ...p, stepReviews: undefined }, {
-    statusCode: "success", passed: true, iterations: 2, durationSeconds: 12.5, costUsd: 0.42,
-    stages: [{ name: "Plan", ok: true }, { name: "Verify", ok: false }], stepReviews: undefined, loopbackRounds: 3,
+    statusCode: "success", statusSummary: "ok", passed: true, iterations: 2, durationSeconds: 12.5, costUsd: 0.42,
+    stages: [{ name: "Plan", ok: true }, { name: "Verify", ok: false, output: `${"y".repeat(1486)}ImportError: x` }], stepReviews: undefined,
+    loopbackRounds: 3, loopbackReason: "tests", loopbackFindings: "f",
   });
   assert.equal(p.stepReviews[0].findings.length, 2000);
   assert.deepEqual(Object.keys(p.stepReviews[0]), ["stageName", "verdict", "attempts", "findings"]);
@@ -84,6 +85,11 @@ test("runSignalPayload is total and an awaiting_review run counts as passed", ()
   assert.equal(runSignalPayload(entry, null).stages.length, 0);
   assert.equal(runSignalPayload({ ...entry, statusCode: "awaiting_review" }, {}).passed, true);
   assert.equal(runSignalPayload({ ...entry, statusCode: "error" }, {}).passed, false);
+});
+
+test("runSignalPayload: the loop-back findings come before the stage outputs, so the review's length cut cannot drop them", () => {
+  const text = JSON.stringify(runSignalPayload(entry, { loopback: { rounds: 1, reason: "tests", findings: "f" } }));
+  assert.ok(text.indexOf('"loopbackFindings"') < text.indexOf('"stages"'));
 });
 
 test("runSignalPayload: Plan finding nothing to do is a pass, so it never lowers the loop's pass rate", () => {

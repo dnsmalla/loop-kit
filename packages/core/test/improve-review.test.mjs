@@ -206,3 +206,9 @@ test("a trailing example json block does not hide the real one; a missing list h
   assert.equal(parseProposals(text, loop(), twoRuns).proposals.length, 1);
   assert.deepEqual(parseProposals('{"a":1}', loop(), twoRuns).dropped, [{ reason: "the reply had no proposals list" }]);
 });
+
+test("the reviewer sees each step's skill and what the app already hands on", () => {
+  const message = buildReviewMessage(loop(), [], 1e6);
+  assert.match(message, /"skillId": "skills\/writing-plans"/);
+  assert.match(message, /the code step's next message carries the failed output or the findings/);
+});

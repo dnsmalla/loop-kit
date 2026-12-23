@@ -33,7 +33,7 @@ const NEEDS_EVIDENCE = "needs evidence from 2 runs or a user change";
 
 function loopJson(loop: LoopDefinition): string {
   const stages = [...loop.config.stages].sort((a, b) => a.order - b.order).map((s) => ({
-    id: s.id, name: s.name, defaultKey: s.defaultKey, kind: s.kind, severity: s.severity, enabled: s.enabled,
+    id: s.id, name: s.name, defaultKey: s.defaultKey, kind: s.kind, skillId: s.skillId, severity: s.severity, enabled: s.enabled,
     timeoutSeconds: s.timeoutSeconds, runOnce: s.runOnce, reviewAfter: s.reviewAfter ?? null,
     promptAddendum: s.promptAddendum ?? "", prompt: (s.prompt ?? "").slice(0, PROMPT_CHARS),
   }));
@@ -93,6 +93,8 @@ export function buildReviewMessage(loop: LoopDefinition, signals: ReviewSignal[]
     "- setStageField: {op, stageId, stageKey, stageName, field, before, after}; field timeoutSeconds (whole number 60 to 14400), runOnce or reviewAfter (can only be turned on), enabled (only an advisory step can be turned off).",
     "- moveStage: {op, stageId, stageKey, stageName, beforeIndex, afterIndex}; only skill steps, never past a gate step.",
     "- setConfig: {op, field, before, after}; maxIterations 1-3, maxRepairsPerStage 1-10, stageDelaySeconds 0-60, refactorBatchesPerRun 1-20, wallClockBudgetSeconds 300-14400, maxCostUsd (above 0, never raised).",
+    "",
+    "What the app already does, so do not propose it: when a check or review sends the work back, the code step's next message carries the failed output or the findings; a repair step gets the failed output; a skill step runs the skill named by its skillId, with that skill's own instructions.",
     "",
     "Current loop (data):", fenceAsData(loopJson(loop)), "",
     "Per-stage stats (data):", fenceAsData(stageStats(signals)), "",
