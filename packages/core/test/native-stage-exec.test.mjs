@@ -921,6 +921,53 @@ test("a loopback round keeps the first round's batch scope even though Apply mar
   assert.doesNotMatch(messages[0], /do not start a new batch/);
 });
 
+// Conform works on the batch's own diff: what changed since the tree taken before that batch's Apply first ran.
+const conformRun = (diff, reply = {}) => {
+  const conform = stage({ id: "c1", name: "Refactor conform", kind: "skill", command: null, skillId: "skills/refactor-conform" });
+  const { loop, apply } = moveRun();
+  let trees = 0;
+  const { host, calls } = fakeHost({ loop_worktree_checkpoint: () => `tree${++trees}`, loop_worktree_diff: diff });
+  const { core, calls: asked } = fakeCore({ reply: "Applied: R1\nConformed: R1 — 0 fixes", resultSubtype: "success", changedPaths: ["src/mod.py"], createdPaths: [], ...reply });
+  const { ctx } = ctxOf({ host, core, fs: planFs("src/mod.py") });
+  return { deps: createStageDeps(ctx, loop), apply, conform, calls, asked, since: () => calls.filter(([c, a]) => c === "loop_worktree_diff" && a.since).map(([, a]) => a.since) };
+};
+const modDiff = { text: "diff --git a/src/mod.py b/src/mod.py\n@@ -1 +1 @@\n-a = 1\n+badName = 1\n", truncated: false, files: ["src/mod.py", "llm-doc/loop/refactor/REFACTOR.md"] };
+
+test("Conform gets the diff of the batch, measured from before Apply first ran, and Apply's retries keep that start", async () => {
+  const r = conformRun(modDiff);
+  const applied = await r.deps.runStage(r.apply, []);
+  await r.deps.runStage(r.apply, [{ stage: r.apply, ...applied }], { round: 2, maxRounds: 3, findings: "boom" });
+  assert.equal((await r.deps.runStage(r.conform, [])).ok, true);
+  const message = r.asked.at(-1)[1].body.message;
+  assert.match(message, /Its added lines \(\+\) are the only lines you may fix/);
+  assert.match(message, /\+badName = 1/);
+  assert.deepEqual(r.since(), ["tree1"]);
+  await r.deps.runStage(r.apply, []); // the next batch starts from its own tree
+  await r.deps.runStage(r.conform, []);
+  assert.deepEqual(r.since(), ["tree1", "tree2"]);
+});
+
+test("Conform may not change code the batch did not touch, and is not paid for when the batch changed no code", async () => {
+  const other = conformRun(modDiff, { changedPaths: ["src/mod.py", "src/other.py"] });
+  await other.deps.runStage(other.apply, []);
+  const refused = await other.deps.runStage(other.conform, []);
+  assert.equal(refused.ok, false);
+  assert.match(refused.output, /^Conform changed src\/other\.py, which the batch did not touch/);
+  const none = conformRun({ text: "", truncated: false, files: ["llm-doc/loop/refactor/REFACTOR.md"] });
+  await none.deps.runStage(none.apply, []);
+  const before = none.asked.length;
+  const skipped = await none.deps.runStage(none.conform, []);
+  assert.deepEqual([skipped.ok, none.asked.length - before], [true, 0]);
+  assert.match(skipped.output, /changed no code/);
+});
+
+test("Conform still runs without a diff when the host cannot give one", async () => {
+  const r = conformRun(() => { throw new Error("git failed"); });
+  await r.deps.runStage(r.apply, []);
+  assert.equal((await r.deps.runStage(r.conform, [])).ok, true);
+  assert.doesNotMatch(r.asked.at(-1)[1].body.message, /Diff of the batch/);
+});
+
 test("an import move to a module the batch's plan does not name is reverted", async () => {
   const { loop, apply, reply } = moveRun();
   const { host, calls } = fakeHost({ loop_worktree_diff: { text: importDiff("tests/test_golden.py"), truncated: false } });

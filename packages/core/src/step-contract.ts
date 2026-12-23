@@ -18,6 +18,8 @@ export interface SkillResultInput {
   inputPath?: string;
   /** Changed or created code paths outside the input path, and whether each is only an import update. */
   outside?: { path: string; importOnly: boolean }[];
+  /** Conform only: the files the batch changed, when known. It may change no other code. */
+  batchFiles?: readonly string[];
 }
 
 const PLANNER = "skills/refactor-planner";
@@ -39,7 +41,7 @@ const lines = (text: string): string[] => text.split(/\r?\n/);
 const cut80 = (line: string): string => line.slice(0, 80);
 const normal = (p: string): string => p.replace(/\\/g, "/").replace(/^\.\//, "");
 /** A path that is code: not the Loop's own llm-doc batch notes, system data, or a Factory report. */
-const isCodePath = (p: string): boolean => {
+export const isCodePath = (p: string): boolean => {
   const n = normal(p);
   return !(n.startsWith("llm-doc/loop/") || n.startsWith("system/") || n.startsWith(".factory/") || n.includes("/.factory/"));
 };
@@ -108,6 +110,14 @@ function checkPlannerScope(plan: string, scope: string): string | null {
   return null;
 }
 
+/** Conform works on the batch's own changes: a file the batch did not touch is out of its reach. */
+function checkBatchFiles(input: SkillResultInput): string | null {
+  if (input.skillId !== CONFORM || !input.batchFiles) return null;
+  const batch = new Set(input.batchFiles.map(normal));
+  const bad = [...input.changedPaths, ...input.createdPaths].find((p) => isCodePath(p) && !batch.has(normal(p)));
+  return bad === undefined ? null : `Conform changed ${normal(bad)}, which the batch did not touch; undo that change`;
+}
+
 /** Scope rules for a Loop with an input path. Applied to edited prompts too: they guard writes, not the reply's format. */
 async function checkScope(input: SkillResultInput): Promise<string | null> {
   const scope = input.inputPath ?? "";
@@ -142,5 +152,5 @@ export async function checkSkillResult(input: SkillResultInput): Promise<string 
   // call with no text, so "no reply" is a failure only for the skills whose contract is a reply.
   if (REPLY_SKILLS.has(input.skillId) && input.reply.trim() === "") return "the agent returned no reply";
   const structural = input.structured === false ? null : await checkStructure(input);
-  return structural ?? checkScope(input);
+  return structural ?? checkBatchFiles(input) ?? checkScope(input);
 }

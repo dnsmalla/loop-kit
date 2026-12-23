@@ -580,7 +580,7 @@
           },
           {
             "defaultKey": "refactor-conform",
-            "defaultRevision": 2,
+            "defaultRevision": 3,
             "enabled": true,
             "id": "refactor/refactor-conform",
             "isDefault": true,

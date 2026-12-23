@@ -16,10 +16,10 @@ import { checksOnlyLlmDoc, evaluateArtifact } from "./artifact.ts";
 import { ROADMAP_CONTRACT, checkRoadmap } from "./refactor-areas.ts";
 import { TEST_PLAN_PATH, mergeTestPlan, writeTestPlan } from "./test-plan.ts";
 import { runCodeGraph, type GraphDoc } from "./codegraph.ts";
-import { FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, readsCollectedPlans, readsProjectDocs, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf, writeScopeFor } from "./factory.ts";
+import { FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, batchDiffSection, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, readsCollectedPlans, readsProjectDocs, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf, writeScopeFor } from "./factory.ts";
 import { changesCode, headAndTail, type FindingsEntry, type LoopbackContext } from "./loopback.ts";
 import { lintOf } from "./lint.ts";
-import { decodeWorktreeDiff } from "./ship-model.ts";
+import { decodeWorktreeDiff, type WorktreeDiff } from "./ship-model.ts";
 import { lintBaseline, lintExistingNote, newLintFindings, type LintBaseline } from "./lint-baseline.ts";
 import { importOnlyFiles } from "./import-only.ts";
 import { followsRegistry, registrySource, stagePromptText } from "./default-stage.ts";
@@ -33,7 +33,7 @@ import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } 
 import { hasReviewFixes, reviewFixOrder, planWithReviewFixes, planWithoutReviewFixes, reviewTasks } from "./plan-review.ts";
 import { skillNotFoundText } from "./required-skills.ts";
 import { noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
-import { checkSkillResult, planFiles } from "./step-contract.ts";
+import { checkSkillResult, isCodePath, planFiles } from "./step-contract.ts";
 import { AGENT_TRANSPORT_GRACE_MS, changedPathsNow, dirtyBefore, guardProtected, haltOn, normaliseRel, runChangesNow, stopReason, wroteReport } from "./stage-guard.ts";
 import { buildTestMap, cdArg, detectTestStructure, ledgerDiff, parseTestResults, readLedger, writeLedger, writeTestMap, writeTestStructure, type TestStructure } from "./testmap.ts";
 import { reviewModeOf, STEP_REVIEWS_FILE } from "./review.ts";
@@ -98,6 +98,8 @@ export interface HaltState {
   lintNotes?: string[];
   /** Factory only: the worktree tree after the baseline; the Implement changes are measured from it. */
   baselineTree?: string | null;
+  /** Refactoring only: the worktree tree before the batch's Apply first ran; Conform may fix only what changed since. */
+  applyTree?: string | null;
   /** The files each move stage's batch named when it first ran, so a loopback round keeps that scope. */
   plannedByStage?: Map<string, string[]>;
   /** The test files each test-writing stage created for its current step: reset when the stage starts a step (a run
@@ -324,6 +326,19 @@ export function testFixRoundNote(files: readonly string[]): string {
   ].join("\n");
 }
 
+/** The run's worktree as a git tree, or null for a main-tree run or when git cannot make one. */
+async function treeNow(ctx: StageExecContext): Promise<string | null> {
+  if (ctx.runId === null) return null;
+  const tree = await ctx.host<unknown>("loop_worktree_checkpoint", { runId: ctx.runId }).catch(() => null);
+  return typeof tree === "string" && tree !== "" ? tree : null;
+}
+
+/** What the batch's Apply changed in this run's worktree, or null when that cannot be told. */
+async function batchDiff(ctx: StageExecContext, tree: string | null | undefined): Promise<WorktreeDiff | null> {
+  if (ctx.runId === null || !tree) return null;
+  return ctx.host<unknown>("loop_worktree_diff", { runId: ctx.runId, since: tree }).then(decodeWorktreeDiff, () => null);
+}
+
 async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, halt: HaltState, loopback?: LoopbackContext): Promise<StageRunResult> {
   if (!s.skillId) return { ok: false, output: "This skill stage has no skill id." };
   const report = factoryReportPath(s);
@@ -362,6 +377,10 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   const outputPath = scoped && REFACTOR_MOVE_SKILLS.has(s.skillId) ? inputPath : s.outputPath;
   if (outputPath) parts.push(`Output path: ${outputPath}`);
   if (scoped) parts.push(`Input path: ${inputPath} (relative to the repository root). Work ONLY on code under this path: every file you plan, cover, move or edit must be inside it. Code outside it may change only by import or reference updates that a move inside it requires.`);
+  // Conform fixes only the lines the batch changed (owner decision 2026-12-23), so it gets them; with none there is no call to pay for.
+  const batch = s.skillId === "skills/refactor-conform" ? await batchDiff(ctx, halt.applyTree) : null;
+  if (batch && !batch.files.some(isCodePath)) return { ok: true, output: "The batch changed no code, so there was nothing to check against the rules." };
+  if (batch) parts.push(batchDiffSection(batch));
   // The Review stage reviews the worktree diff, which the agent cannot run git to read (Phase A Task 9, 6f).
   if (ctx.runId !== null && s.skillId === FACTORY_REVIEW_SKILL) {
     try {
@@ -491,6 +510,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
     exists: (rel) => fileExists(ctx, rel),
     inputPath,
     outside,
+    ...(batch ? { batchFiles: batch.files } : {}),
   });
   return problem === null ? result : { ...result, ok: false, output: `${problem}\n${reply}` };
 }
@@ -773,7 +793,11 @@ export async function runOneStage(ctx: StageExecContext, s: LoopStage, target: L
   const prefix = repoPrefixFor(ctx.projectRoot, ctx.runRoot);
   if (s.kind === "shellCommand") return runShell(ctx, s, target);
   if (s.kind === "regressionSweep") return runRegressionStage(ctx, s, prefix);
-  if (s.kind === "skill") return runSkill(ctx, s, target, halt, loopback);
+  if (s.kind === "skill") {
+    // Apply again after its repair or in a loopback round is still the same batch: its diff starts where the first try did.
+    if (s.skillId === "skills/refactor-apply" && !prior.some((o) => o.stage.id === s.id)) halt.applyTree = await treeNow(ctx);
+    return runSkill(ctx, s, target, halt, loopback);
+  }
   if (s.kind === "testMap" && s.testOp === "ledger") return runLedger(ctx, prior, prefix, target);
   if (s.kind === "testMap") return runTestMap(ctx, s, prefix, prior, target);
   if (s.kind === "testPrune") return runTestPruneStage(ctx, prefix, target);

@@ -603,7 +603,7 @@ export const TASKS: readonly TaskDef[] = [
     "id": "loop.refactor_conform",
     "label": "Refactor conform",
     "group": "Maintenance",
-    "description": "Loop stage: fix any RULES.md violation the applied batch introduced, scoped to that batch's files.",
+    "description": "Loop stage: fix any RULES.md violation the applied batch introduced, only on the lines that batch changed.",
     "aliases": [],
     "runner": {
       "kind": "agent",
@@ -633,10 +633,11 @@ export const TASKS: readonly TaskDef[] = [
       "status": "available",
       "reason": null
     },
-    "revision": 2,
+    "revision": 3,
     "knownPromptHashes": [
       "f3c22277386b8a4c883319fe84e91d141f2e5cea676098fd0d09a918f9014caf",
-      "0016e60f1b1c93868027acdfba0448c184461cdc378006c50b58182861522dc7"
+      "0016e60f1b1c93868027acdfba0448c184461cdc378006c50b58182861522dc7",
+      "bd5aaa4b482d460ef6880c7de28b7d6067015242991f24ce689c1b9c76616525"
     ]
   },
   {

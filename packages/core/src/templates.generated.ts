@@ -1082,7 +1082,7 @@ export const BUILT_IN_TEMPLATES = [
         },
         {
           "defaultKey": "refactor-conform",
-          "defaultRevision": 2,
+          "defaultRevision": 3,
           "enabled": true,
           "id": "refactor/refactor-conform",
           "isDefault": true,
@@ -1093,9 +1093,9 @@ export const BUILT_IN_TEMPLATES = [
           "severity": "blocking",
           "skillId": "skills/refactor-conform",
           "targetPath": "llm-doc/loop/refactor/REFACTOR.md",
-          "prompt": "Read the refactor plan at the Input and the batch Refactor Apply most recently marked done, then look at the code it touched under the Output path. For every file the batch lists, and any file it created, fix violations of the rules beside the plan behaviour-preservingly — never widen the change to any other file, and never edit tests or build config. Write each fix as one line, `file:line — rule source — what`, to the rule-review file (RULE-REVIEW.md) beside the plan. End with `Conformed: R<n> — <k> fixes`.",
+          "prompt": "Read the refactor plan at the Input and the batch Refactor Apply most recently marked done; this message holds the diff of that batch. Fix violations of the rules beside the plan behaviour-preservingly, only in the lines the diff added or changed — leave every other line of those files as it is, even one that breaks a rule, never change any other file, and never edit tests or build config. With no diff in this message, keep to the code the batch wrote. Write each fix as one line, `file:line — rule source — what`, to the rule-review file (RULE-REVIEW.md) beside the plan. End with `Conformed: R<n> — <k> fixes`.",
           "promptRef": "loop.refactor_conform",
-          "promptHash": "0016e60f1b1c93868027acdfba0448c184461cdc378006c50b58182861522dc7"
+          "promptHash": "bd5aaa4b482d460ef6880c7de28b7d6067015242991f24ce689c1b9c76616525"
         },
         {
           "command": "<detected-test-command>",

@@ -1031,14 +1031,14 @@
           },
           {
             "defaultKey": "refactor-conform",
-            "defaultRevision": 2,
+            "defaultRevision": 3,
             "enabled": true,
             "isDefault": true,
             "kind": "skill",
             "name": "Refactor Conform",
             "order": 10,
             "outputPath": ".",
-            "prompt": "Read the refactor plan at the Input and the batch Refactor Apply most recently marked done, then look at the code it touched under the Output path. For every file the batch lists, and any file it created, fix violations of the rules beside the plan behaviour-preservingly \u2014 never widen the change to any other file, and never edit tests or build config. Write each fix as one line, `file:line \u2014 rule source \u2014 what`, to the rule-review file (RULE-REVIEW.md) beside the plan. End with `Conformed: R<n> \u2014 <k> fixes`.",
+            "prompt": "Read the refactor plan at the Input and the batch Refactor Apply most recently marked done; this message holds the diff of that batch. Fix violations of the rules beside the plan behaviour-preservingly, only in the lines the diff added or changed \u2014 leave every other line of those files as it is, even one that breaks a rule, never change any other file, and never edit tests or build config. With no diff in this message, keep to the code the batch wrote. Write each fix as one line, `file:line \u2014 rule source \u2014 what`, to the rule-review file (RULE-REVIEW.md) beside the plan. End with `Conformed: R<n> \u2014 <k> fixes`.",
             "severity": "blocking",
             "skillId": "skills/refactor-conform",
             "targetPath": "llm-doc/loop/refactor/REFACTOR.md"
@@ -2119,7 +2119,7 @@
           },
           {
             "defaultKey": "refactor-conform",
-            "defaultRevision": 2,
+            "defaultRevision": 3,
             "enabled": true,
             "id": "refactor/refactor-conform",
             "isDefault": true,
@@ -2127,7 +2127,7 @@
             "name": "Refactor Conform",
             "order": 10,
             "outputPath": ".",
-            "prompt": "Read the refactor plan at the Input and the batch Refactor Apply most recently marked done, then look at the code it touched under the Output path. For every file the batch lists, and any file it created, fix violations of the rules beside the plan behaviour-preservingly \u2014 never widen the change to any other file, and never edit tests or build config. Write each fix as one line, `file:line \u2014 rule source \u2014 what`, to the rule-review file (RULE-REVIEW.md) beside the plan. End with `Conformed: R<n> \u2014 <k> fixes`.",
+            "prompt": "Read the refactor plan at the Input and the batch Refactor Apply most recently marked done; this message holds the diff of that batch. Fix violations of the rules beside the plan behaviour-preservingly, only in the lines the diff added or changed \u2014 leave every other line of those files as it is, even one that breaks a rule, never change any other file, and never edit tests or build config. With no diff in this message, keep to the code the batch wrote. Write each fix as one line, `file:line \u2014 rule source \u2014 what`, to the rule-review file (RULE-REVIEW.md) beside the plan. End with `Conformed: R<n> \u2014 <k> fixes`.",
             "severity": "blocking",
             "skillId": "skills/refactor-conform",
             "targetPath": "llm-doc/loop/refactor/REFACTOR.md"
