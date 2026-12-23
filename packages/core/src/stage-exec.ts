@@ -16,7 +16,7 @@ import { checksOnlyLlmDoc, evaluateArtifact } from "./artifact.ts";
 import { ROADMAP_CONTRACT, checkRoadmap } from "./refactor-areas.ts";
 import { TEST_PLAN_PATH, mergeTestPlan, writeTestPlan } from "./test-plan.ts";
 import { runCodeGraph, type GraphDoc } from "./codegraph.ts";
-import { FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, readsCollectedPlans, readsProjectDocs, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf } from "./factory.ts";
+import { FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, readsCollectedPlans, readsProjectDocs, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf, writeScopeFor } from "./factory.ts";
 import { changesCode, headAndTail, type FindingsEntry, type LoopbackContext } from "./loopback.ts";
 import { lintOf } from "./lint.ts";
 import { decodeWorktreeDiff } from "./ship-model.ts";
@@ -398,8 +398,9 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   const plannedFiles = remembered ?? (moves ? await batchFileList(ctx, s.skillId === "skills/refactor-apply" ? "todo" : "done") : []);
   if (moves && remembered === undefined) (halt.plannedByStage ??= new Map()).set(s.id, plannedFiles);
   // These steps also read the project's llm-doc/ (a split layout keeps it outside the run root). A plan step works without
-  // it, so it asks only where the core will accept that root (loop-roots.mjs wants system/project.json).
-  const llmDocExists = readsProjectDocs(s.skillId) && ctx.projectRoot
+  // it, so it asks only where the core will accept that root (loop-roots.mjs wants system/project.json). A step with no
+  // write scope gets no extra root (agentRunBody).
+  const llmDocExists = readsProjectDocs(s.skillId) && writeScopeFor(s) !== null && ctx.projectRoot
     ? await Promise.all([ctx.fs.list("llm-doc"), readsCollectedPlans(s.skillId) ? ctx.fs.read("system/project.json", 1) : null]).then(() => true, () => false)
     : false;
   if (llmDocExists && readsCollectedPlans(s.skillId) && ctx.runRoot !== ctx.projectRoot) parts.push(`The project's collected plans are in ${ctx.projectRoot}/llm-doc/plans (read only). Use them as the source plans, together with any in the Input directory.`);
@@ -1019,6 +1020,13 @@ async function changedSinceTree(ctx: StageExecContext, tree: string): Promise<st
   }
 }
 
+/** The Factory review's report when it asks for changes; null for an approval and for a missing or unreadable verdict. */
+async function changesReport(ctx: StageExecContext): Promise<string | null> {
+  const review = await readRunFile(ctx, REVIEW_PATH);
+  const lines = (review ?? "").split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  return lines.filter((l) => l.startsWith("Verdict:")).length === 1 && lines[lines.length - 1] === "Verdict: changes" ? review : null;
+}
+
 /** The runner deps that execute stages for one run. Each call has its own halt state. */
 export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pick<RunnerDeps, "runStage" | "repair" | "halt" | "haltIsError" | "planNoChange" | "skipStage" | "snapshotBefore" | "reviewStep" | "noteUnresolvedReview" | "codeChanged" | "baselineCheck" | "gateLoopback" | "reverifyAfterWrites" | "reviewsGroup"> & { recordFindings(stage: LoopStage, entry: FindingsEntry): Promise<void>; /** The lint line(s) for the run card; empty when no lint was involved. */ lintSummary?(): string } {
   const halt: HaltState = { reason: null, isError: false };
@@ -1051,9 +1059,10 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
       return r;
     },
     repair: async (s, output, attempt, opts) => {
-      // A review that asked for changes went back to Implement (gateLoopback). What reaches here is a missing or unreadable
-      // verdict: no repair agent may write .factory/, so the next round simply runs Review again.
-      if (isFactoryLoop(loop) && factoryRole(s) === "reviewGate") return { ok: true, output: "No repair agent: the review's verdict could not be read, so Review runs again." };
+      // A review that asks for changes goes back to Implement (gateLoopback), or to a repair agent when the loop has no
+      // send-back. Without a readable verdict there is nothing to fix, and no repair agent may write .factory/: the next
+      // round simply runs Review again.
+      if (isFactoryLoop(loop) && factoryRole(s) === "reviewGate" && await changesReport(ctx) === null) return { ok: true, output: "No repair agent: the review's verdict could not be read, so Review runs again." };
       return repairStage(ctx, s, output, attempt, loop, halt, opts);
     },
     planNoChange: () => halt.planNoChange ?? null,
@@ -1108,11 +1117,9 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
       gateLoopback: async (s: LoopStage) => {
         if (factoryRole(s) !== "reviewGate") return null;
         const implement = loop.config.stages.find((c) => c.enabled && factoryRole(c) === "implement");
-        const review = await readRunFile(ctx, REVIEW_PATH);
         // Only a review that asks for changes loops back; a missing or unreadable verdict runs Review again (see repair).
-        const lines = (review ?? "").split("\n").map((l) => l.trim()).filter((l) => l !== "");
-        const asksForChanges = lines.filter((l) => l.startsWith("Verdict:")).length === 1 && lines[lines.length - 1] === "Verdict: changes";
-        return implement && review && asksForChanges ? { codeStageId: implement.id, findings: review } : null;
+        const findings = await changesReport(ctx);
+        return implement && findings ? { codeStageId: implement.id, findings } : null;
       },
       baselineCheck: async (verifyStages: LoopStage[]) => {
         const result = await runBaselineCheck(ctx, loop, halt, verifyStages);

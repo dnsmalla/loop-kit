@@ -5,7 +5,7 @@ import { DEFAULT_LOOP_SPECS } from "../src/defaults.ts";
 
 function mem(files) {
   return {
-    async read(path) { if (!(path in files)) throw Object.assign(new Error("missing"), { code: "missing" }); return { status: "ok", text: files[path] }; },
+    async read(path) { if (!(path in files)) throw Object.assign(new Error("missing"), { code: "not_found" }); return { status: "ok", text: files[path] }; },
     async list(dir) {
       const prefix = dir === "." ? "" : `${dir}/`;
       const names = new Map();
@@ -173,7 +173,9 @@ test("Doc Check fails until every page the index lists is written; a removed are
   assert.deepEqual((await run({ "llm-doc/loop/docs/overview.md": "x" })).failures, ["missing: llm-doc/loop/docs/core.md"]);
   assert.equal((await run({ "llm-doc/loop/docs/overview.md": "x", "llm-doc/loop/docs/core.md": "x" })).passed, true);
   assert.match((await run({ "llm-doc/loop/docs/INDEX.md": "# Docs\n" })).failures.join(), /lists no page/);
-  assert.deepEqual(indexedPages("### A → [`a.md`](a.md)\n### B -> llm-doc/x/b.md\n", "llm-doc/x"), ["llm-doc/x/a.md", "llm-doc/x/b.md"]);
+  assert.deepEqual(indexedPages("### A → [`a.md`](a.md)\n### B -> llm-doc/x/b.md\n### C → [the c page](c.md)\n", "llm-doc/x"), ["llm-doc/x/a.md", "llm-doc/x/b.md", "llm-doc/x/c.md"]);
+  const lost = { ...mem({}), read: async () => { throw Object.assign(new Error("gone"), { code: "lost_connection" }); } };
+  await assert.rejects(evaluateArtifact(lost, step.check, stages, ROOTS), /gone/, "a lost link is no missing index");
   assert.deepEqual(indexedPages("### Removed-item cleanup → `cleanup.md`\n### Old → `old.md` (removed)\n", "d"), ["d/cleanup.md"], "removed is a mark, not a word in the name");
 });
 

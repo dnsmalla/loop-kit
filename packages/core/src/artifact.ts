@@ -4,6 +4,7 @@
 // passing a check it did not perform.
 import type { FsApi } from "./types/fs.ts";
 import type { LoopStage } from "./model.ts";
+import { hostErrorCode } from "./kit/host-error.ts";
 import { procOf, type ProcessId } from "./processes.ts";
 import { globRe } from "./protected.ts";
 
@@ -108,7 +109,7 @@ export function checksOnlyLlmDoc(s: LoopStage, stages: readonly LoopStage[]): bo
 }
 
 /** A page row of the doc index: `### <area> → `<page>.md``. */
-const PAGE_ROW = /^#{2,4}\s+(.*?)\s*(?:→|->)\s*[`[(]*([^`\]()\s]+\.md)/;
+const PAGE_ROW = /^#{2,4}\s+(.*?)\s*(?:→|->)\s*(?:\[[^\]]*\]\()?[`[(]*([^`\]()\s]+\.md)/;
 
 /** `removed` as a mark at the end of an area's name or after its page, not a word in the name ("Removed-item cleanup"). */
 const REMOVED_MARK = /\bremoved[)\]`*]*\s*$/i;
@@ -168,7 +169,7 @@ export async function evaluateArtifact(fs: ArtifactFs, check: ArtifactCheck, sta
       }
       // Every page the doc index lists must have been written, or a run whose writer wrote nothing would pass.
       const index = rule.stage === "doc-writer" ? outputs.get("doc-index") : undefined;
-      const text = index ? await fs.read(`${prefix}${index}`, 8_000_000).then((r) => r.text, () => null) : null;
+      const text = index ? await fs.read(`${prefix}${index}`, 8_000_000).then((r) => r.text, (e) => { if (hostErrorCode(e) !== "not_found") throw e; return null; }) : null;
       if (text !== null) {
         const pages = indexedPages(text, out);
         if (pages.length === 0) failures.push(`${index}: lists no page (each area needs a heading like "### <area> → \`<page>.md\`")`);

@@ -2255,6 +2255,10 @@ test("Factory: an unreadable review verdict pays for no repair agent; Review sim
   const r = await createStageDeps(ctx, loopOf([gate])).repair(gate, "verdict line missing", 1);
   assert.equal(r.ok, true);
   assert.deepEqual(calls, []);
+  // With no send-back group (Implement's review switched off), a review that asks for changes still gets its repair.
+  const asked = ctxOf({ core, fs: fakeFs({ "system/loop-worktrees/r1/.factory/REVIEW.md": "- [high] a.ts:1 broken\nVerdict: changes\n" }).fs });
+  await createStageDeps(asked.ctx, loopOf([gate])).repair(gate, "verdict line missing", 1);
+  assert.equal(calls.length, 1);
 });
 
 test("the repair of a Plan or Doc check may write only under llm-doc/; a test repair is not confined", async () => {
