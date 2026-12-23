@@ -29,7 +29,7 @@ const NOT_A_CALL = /\b(?:install|add)\s|^(?:command|which|type|echo)\s/;
 export function singleTestCommand(command: string, test: string): { verify: string; file: string } | null {
   const id = TEST_ID.exec(test);
   const parts = command.split("&&").map((p) => p.trim());
-  const at = parts.findIndex((p) => PYTEST_CALL.test(p) && !NOT_A_CALL.test(p));
+  const at = parts.findIndex((p) => { const call = PYTEST_CALL.exec(p); return call !== null && !NOT_A_CALL.test(call[0]); });
   if (!id || at < 0) return null;
   const setup = parts.slice(0, at).filter((p) => KEEPS_SHELL_STATE.test(p));
   const kept = [...setup, PYTEST_CALL.exec(parts[at])![0]];
@@ -40,9 +40,10 @@ export function singleTestCommand(command: string, test: string): { verify: stri
 
 /** True when the test's file is in the main work tree and names the test: a run often adds one to a file that is already there. */
 async function hasTest(fs: Pick<RegressionFs, "read">, path: string, test: string): Promise<boolean> {
-  const name = test.replace(/\[.*$/, "").split("::").pop()!;
+  const names = test.replace(/\[.*$/, "").split("::").slice(1); // its classes too: two of them may hold the same test name
   const r = await fs.read(path, 2_000_000).catch(() => null);
-  return r?.status === "ok" && typeof r.text === "string" && r.text.split(/\W+/).includes(name);
+  const words = new Set(r?.status === "ok" && typeof r.text === "string" ? r.text.split(/\W+/) : []);
+  return names.every((name) => words.has(name));
 }
 
 /** Tests that failed in a test step of a passed run and no longer fail when that step last ran, in order of failure. */

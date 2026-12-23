@@ -40,6 +40,7 @@ test("the check runs the one test with the step's own runner, and nothing else o
   assert.equal(singleTestCommand("uv run --with pytest pytest -q", "t.py::x").verify, "uv run --with pytest pytest 't.py::x'");
   for (const setup of ["pip install pytest", "python3 -m pip install -q pytest", "uv add pytest", "command -v pytest"]) assert.equal(singleTestCommand(`${setup} && pytest -q`, "t.py::x").verify, "pytest 't.py::x'", setup);
   assert.equal(singleTestCommand("pip install pytest && make test", "t.py::x"), null);
+  assert.equal(singleTestCommand("pytest tests/add -k add -q", "t.py::x").verify, "pytest 't.py::x'", "an argument is not the call");
   assert.equal(singleTestCommand("npm test", "t.py::x"), null);
   assert.equal(singleTestCommand("(cd app; pytest)", "t.py::x"), null);
   // The name comes from test output: nothing in it may end the quotes or point outside the repository's own files.
@@ -67,6 +68,9 @@ test("no suggestion for a check the project has, a test only the run's branch ha
     await suggest(branchOnly, outcome);
     assert.deepEqual(waiting(branchOnly), []);
   }
+  const otherClass = memFs({ "code/shop/app/tests/test_tax.py": TAX_TESTS });
+  await suggest(otherClass, run([out(false, "FAILED tests/test_tax.py::TestNew::test_jp - x"), out(true, "")]));
+  assert.deepEqual(waiting(otherClass), []);
   const many = memFs({ "code/shop/app/tests/test_tax.py": Array.from({ length: 9 }, (_, i) => `def test_${i}(): ...`).join("\n") });
   await suggest(many, run([out(false, Array.from({ length: 9 }, (_, i) => `FAILED tests/test_tax.py::test_${i} - x`).join("\n")), out(true, "")]));
   assert.equal(waiting(many).length, MAX_PROPOSED_PER_RUN);
