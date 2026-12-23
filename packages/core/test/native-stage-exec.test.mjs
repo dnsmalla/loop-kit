@@ -2246,3 +2246,42 @@ test("boss: when Plan skips the final Review, Implement keeps its own review, so
   assert.equal((await reviewsGroupAfterPlan("Review: yes")).after, false, "the final Review still covers it");
   assert.equal((await reviewsGroupAfterPlan("Test gaps: no")).after, false, "a Review line left out means the final Review runs");
 });
+
+test("Factory: an unreadable review verdict pays for no repair agent; Review simply runs again", async () => {
+  const { FACTORY_BUILT_IN_STAGES } = await import("../src/factory.ts");
+  const gate = FACTORY_BUILT_IN_STAGES.find((s) => s.id === "factory/review-gate");
+  const { core, calls } = fakeCore({ reply: "x", resultSubtype: "success" });
+  const { ctx } = ctxOf({ core });
+  const r = await createStageDeps(ctx, loopOf([gate])).repair(gate, "verdict line missing", 1);
+  assert.equal(r.ok, true);
+  assert.deepEqual(calls, []);
+});
+
+test("the repair of a Plan or Doc check may write only under llm-doc/; a test repair is not confined", async () => {
+  const spec = DEFAULT_LOOP_SPECS.find((l) => l.defaultKey === "plan");
+  const check = spec.config.stages.find((s) => s.defaultKey === "plan-check");
+  const { core, calls } = fakeCore({ reply: "x", resultSubtype: "success" });
+  const { ctx } = ctxOf({ core });
+  await createStageDeps(ctx, { ...loopOf(spec.config.stages), defaultKey: "plan" }).repair(check, "PLAN.md: 260 lines", 1);
+  await createStageDeps(ctx, { ...loopOf([stage()]), defaultKey: "test" }).repair(stage(), "1 failing", 1);
+  assert.deepEqual(calls.filter(([path]) => path === "/kb/loop/agent-run").map(([, o]) => o.body.writeScope), ["llm-doc", undefined]);
+});
+
+test("split layout: the plan steps may read the project's llm-doc and are told where the collected plans are", async () => {
+  const run = async (over, ctxOver) => {
+    const { core, calls } = fakeCore({ reply: "ok", resultSubtype: "success", ran: true });
+    const { ctx } = ctxOf({ core, runId: null, runRoot: "/p/code/app", fs: fakeFs({ "system/project.json": "{}" }).fs, ...ctxOver });
+    const s = stage({ kind: "skill", command: null, skillId: "skills/plan-director", targetPath: "llm-doc/plans", outputPath: "llm-doc/loop/plan/PLAN.md", ...over });
+    await createStageDeps(ctx, { ...loopOf([s]), defaultKey: "plan" }).runStage(s, []);
+    return calls.find(([path]) => path === "/kb/loop/agent-run")[1].body;
+  };
+  const split = await run();
+  assert.deepEqual([split.extraRoots, split.writeScope], [["/p/llm-doc"], "llm-doc"]);
+  assert.match(split.message, /collected plans are in \/p\/llm-doc\/plans \(read only\)/);
+  const same = await run({}, { runRoot: "/p" });
+  assert.equal(same.extraRoots, undefined);
+  assert.doesNotMatch(same.message, /collected plans are in/);
+  assert.equal((await run({}, { fs: fakeFs().fs })).extraRoots, undefined, "the core refuses the root of a folder with no system/project.json");
+  // Without a write scope the extra root would be writable, so it is not given.
+  assert.equal((await run({ outputPath: "docs/PLAN.md" })).extraRoots, undefined);
+});

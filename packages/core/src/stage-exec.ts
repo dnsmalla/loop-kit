@@ -16,7 +16,7 @@ import { checksOnlyLlmDoc, evaluateArtifact } from "./artifact.ts";
 import { ROADMAP_CONTRACT, checkRoadmap } from "./refactor-areas.ts";
 import { TEST_PLAN_PATH, mergeTestPlan, writeTestPlan } from "./test-plan.ts";
 import { runCodeGraph, type GraphDoc } from "./codegraph.ts";
-import { FACTORY_INTAKE_SKILL, FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf } from "./factory.ts";
+import { FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, readsCollectedPlans, readsProjectDocs, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf } from "./factory.ts";
 import { changesCode, headAndTail, type FindingsEntry, type LoopbackContext } from "./loopback.ts";
 import { lintOf } from "./lint.ts";
 import { decodeWorktreeDiff } from "./ship-model.ts";
@@ -397,8 +397,12 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   const remembered = loopback ? halt.plannedByStage?.get(s.id) : undefined;
   const plannedFiles = remembered ?? (moves ? await batchFileList(ctx, s.skillId === "skills/refactor-apply" ? "todo" : "done") : []);
   if (moves && remembered === undefined) (halt.plannedByStage ??= new Map()).set(s.id, plannedFiles);
-  // Only Intake also reads the project's llm-doc/ (a split layout keeps it outside the run's worktree).
-  const llmDocExists = s.skillId === FACTORY_INTAKE_SKILL && ctx.projectRoot ? await ctx.fs.list("llm-doc").then(() => true, () => false) : false;
+  // These steps also read the project's llm-doc/ (a split layout keeps it outside the run root). A plan step works without
+  // it, so it asks only where the core will accept that root (loop-roots.mjs wants system/project.json).
+  const llmDocExists = readsProjectDocs(s.skillId) && ctx.projectRoot
+    ? await Promise.all([ctx.fs.list("llm-doc"), readsCollectedPlans(s.skillId) ? ctx.fs.read("system/project.json", 1) : null]).then(() => true, () => false)
+    : false;
+  if (llmDocExists && readsCollectedPlans(s.skillId) && ctx.runRoot !== ctx.projectRoot) parts.push(`The project's collected plans are in ${ctx.projectRoot}/llm-doc/plans (read only). Use them as the source plans, together with any in the Input directory.`);
   const timeoutMs = capByBudget(s, (s.timeoutSeconds ?? 1800) * 1000);
   let skippedProtected: string[] = [];
   const g = await guardedAgentCall<AgentRunReply>({

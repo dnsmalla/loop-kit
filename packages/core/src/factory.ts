@@ -155,6 +155,16 @@ export function isPlanSkill(skillId: string | null | undefined): boolean {
   return !!skillId && PLAN_SKILLS.has(skillId);
 }
 
+/** Skills that read the project's own `llm-doc/`, which a split layout (repository under `code/`) keeps outside the run root. */
+export function readsProjectDocs(skillId: string | null | undefined): boolean {
+  return skillId === FACTORY_INTAKE_SKILL || readsCollectedPlans(skillId);
+}
+
+/** The plan steps whose input is the project's collected plans. */
+export function readsCollectedPlans(skillId: string | null | undefined): boolean {
+  return skillId === "skills/plan-structure-index" || skillId === "skills/plan-director";
+}
+
 /** Skills that judge a step or a run; they run on the Settings → Model routing "Review" role (API 180), not the coder's. */
 const REVIEW_SKILLS: ReadonlySet<string> = new Set([FACTORY_REVIEW_SKILL, STEP_REVIEW_SKILL]);
 
@@ -182,9 +192,10 @@ export interface AgentRunBody {
 }
 
 /**
- * Builds the agent-run body. Only the Intake stage (which also carries the `.factory` write scope) is given the
+ * Builds the agent-run body. Only the stages that read the project's documents (Intake, and the plan steps, whose collected
+ * plans live in the project; each also carries a write scope) are given the
  * project's `llm-doc/` folder as an extra read root, so it can see the docs of a split layout where the run root is
- * a worktree outside `llm-doc/`. The scope still confines its writes to `.factory/`. Implement carries the inverse
+ * a worktree outside `llm-doc/`. That root is given only with a write scope, which confines writes to the run root. Implement carries the inverse
  * rule: it may write code and tests, never `.factory/` (the reports Review judges). Repairs add the same denyWrite.
  */
 export function agentRunBody(a: {
@@ -200,7 +211,7 @@ export function agentRunBody(a: {
   // Implement and every custom skill step change code, tests or docs, never the reports under .factory/ that the gates judge.
   const implement = a.stage.kind === "skill" && (a.stage.skillId === FACTORY_IMPLEMENT_SKILL || isCustomStage(a.stage));
   const project = a.projectRoot.replace(/\/+$/, "");
-  const wantsDocs = a.stage.skillId === FACTORY_INTAKE_SKILL && a.llmDocExists && project !== "" && a.repoRoot.replace(/\/+$/, "") !== project;
+  const wantsDocs = scope !== null && readsProjectDocs(a.stage.skillId) && a.llmDocExists && project !== "" && a.repoRoot.replace(/\/+$/, "") !== project;
   return {
     message: a.message,
     skills: a.stage.skillId ? [a.stage.skillId] : [],
