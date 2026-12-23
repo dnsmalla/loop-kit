@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+- Core: a test ledger reads coloured test output; ANSI codes hid the results before.
+- Core: a Python, TypeScript or JavaScript file counts as tested by name only when a test imports it or names its path. A
+  word that happened to match the file's name was enough before.
+- Core: the Test plan leaves out `examples/` folders and `setup.py`, and a run with no step to do says how many steps are
+  blocked and how many files are too big to test.
+- Core: an empty Regression run says there was nothing to re-check instead of only "passed".
+- Core: a Factory review report with no readable verdict runs Review again; it paid for a repair agent before.
+- Core: `Steps needed` answers written as a list, in bold or in brackets are read.
+- Core: Doc Check fails when a page listed in INDEX.md is missing, or when INDEX.md lists no page. Plan area files are held to
+  the line limit. A repair of a check on `llm-doc/` files may write only there.
+- Core: Structure Index, Plan Director, Doc Index and Doc Writer run once per run; a repair no longer pays for them again.
+- Core: in a split project (repository under `code/`) the plan steps read the project's own `llm-doc/plans`.
+- Core: a loop whose blocking steps are all skills gets a warning that nothing checks the result.
+- Core: the self-improvement review sees why runs failed: the summary, the failed step's output and the findings sent back.
+- Core: the run archive's README has real line breaks.
+- Core: the Test and Refactoring goals no longer promise a fault per failure or a lower graph counter, which nothing did.
+  The refactor test prompt asks for a recorded literal output instead of a second run of the same code (revision 6).
 - Core: a timed-out or cut-off agent call keeps the spend the core reported on its 504. The stage, repair (including an
   undone protected write) and step-review results merge that usage, so the run's cost, ceiling and issue summary no longer
   omit the failed call.
