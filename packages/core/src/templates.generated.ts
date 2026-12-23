@@ -1034,7 +1034,7 @@ export const BUILT_IN_TEMPLATES = [
         },
         {
           "defaultKey": "refactor-test-write",
-          "defaultRevision": 5,
+          "defaultRevision": 6,
           "enabled": true,
           "id": "refactor/refactor-test-write",
           "isDefault": true,
@@ -1045,9 +1045,9 @@ export const BUILT_IN_TEMPLATES = [
           "severity": "blocking",
           "skillId": "skills/test-gap-writer",
           "targetPath": "llm-doc/loop/refactor/REFACTOR.md",
-          "prompt": "Read the refactor plan at the Input and take its first batch with status todo. First make sure the integration tests (tests/integration/ in a layered layout, else the test root) hold one before/after-equality test that runs the pipeline end to end on the smallest input that reaches the final output; create it if missing. Then, for EVERY file the batch lists as missing tests, create a new test file under the Output path, at the path the test-structure report gives, that pins the file's current observable outputs through public calls only — never pin private helpers or internal state. Never edit the source, existing tests or build config. End with one `Covered: <path> — <behaviours>` line per file.",
+          "prompt": "Read the refactor plan at the Input and take its first batch with status todo. First make sure the integration tests (tests/integration/ in a layered layout, else the test root) hold one test that runs the pipeline end to end on the smallest input that reaches the final output and compares that output with a literal value recorded from the current code — never with a second run of the same code; create it if missing. Then, for EVERY file the batch lists as missing tests, create a new test file under the Output path, at the path the test-structure report gives, that pins the file's current observable outputs through public calls only — never pin private helpers or internal state. Never edit the source, existing tests or build config. End with one `Covered: <path> — <behaviours>` line per file.",
           "promptRef": "loop.refactor_test_gap_writer",
-          "promptHash": "c5b7b0d2053da619905fcd988a5e82b3bbdce2896057b36a4f1278f269e84aa2"
+          "promptHash": "8821c36cd8361f33c74eecd897d781b7ac5c02194dac12cff41975c6073f4d28"
         },
         {
           "allowsRepair": false,

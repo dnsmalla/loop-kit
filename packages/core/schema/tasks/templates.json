@@ -53,8 +53,8 @@
     {
       "name": "Test",
       "isPrimary": false,
-      "goal": "Keep the test suite green and add behaviour tests for the domain-logic files listed under \"Unit-test candidates\", recording every new failure as a fault.",
-      "acceptanceCriteria": "The test command exits 0, every new test asserts observable outputs through public calls, Test Write ended with a `Covered:` line, and every new failure has a fault with a runnable verify command.",
+      "goal": "Keep the test suite green and add behaviour tests for the domain-logic files listed under \"Unit-test candidates\".",
+      "acceptanceCriteria": "The test command exits 0, every new test asserts observable outputs through public calls, and Test Write ended with a `Covered:` line.",
       "scopeGlobs": [],
       "defaultKey": "test",
       "runsOnSchedule": false,
@@ -411,7 +411,7 @@
       "name": "Refactoring",
       "isPrimary": false,
       "goal": "Move the codebase toward a professional, graph-verified structure one tested, behaviour-preserving batch at a time.",
-      "acceptanceCriteria": "Every file the batch touches has tests that passed before the change, the suite passes after it, and the fresh code-graph snapshot shows the batch's declared counter lower with no structural counter higher.",
+      "acceptanceCriteria": "Every file the batch touches has tests that passed before the change, the suite passes after it, and the fresh code graph shows no new import cycle.",
       "scopeGlobs": [],
       "defaultKey": "refactor",
       "runsOnSchedule": false,
@@ -536,7 +536,7 @@
           },
           {
             "defaultKey": "refactor-test-write",
-            "defaultRevision": 5,
+            "defaultRevision": 6,
             "enabled": true,
             "id": "refactor/refactor-test-write",
             "isDefault": true,

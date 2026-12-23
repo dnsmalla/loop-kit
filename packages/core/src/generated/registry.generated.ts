@@ -714,10 +714,11 @@ export const TASKS: readonly TaskDef[] = [
       "status": "available",
       "reason": null
     },
-    "revision": 3,
+    "revision": 6,
     "knownPromptHashes": [
       "8150a528487348f9cf6e51ac1fc936d96e8ea2875ce11e41eab310db202e4183",
-      "c5b7b0d2053da619905fcd988a5e82b3bbdce2896057b36a4f1278f269e84aa2"
+      "c5b7b0d2053da619905fcd988a5e82b3bbdce2896057b36a4f1278f269e84aa2",
+      "8821c36cd8361f33c74eecd897d781b7ac5c02194dac12cff41975c6073f4d28"
     ]
   },
   {
