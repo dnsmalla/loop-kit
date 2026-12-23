@@ -1046,7 +1046,12 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
       if (r.ok && factoryRole(s) === "implement") halt.implementChanged = r.changedPaths ?? [];
       return r;
     },
-    repair: (s, output, attempt, opts) => repairStage(ctx, s, output, attempt, loop, halt, opts),
+    repair: async (s, output, attempt, opts) => {
+      // A review that asked for changes went back to Implement (gateLoopback). What reaches here is a missing or unreadable
+      // verdict: no repair agent may write .factory/, so the next round simply runs Review again.
+      if (isFactoryLoop(loop) && factoryRole(s) === "reviewGate") return { ok: true, output: "No repair agent: the review's verdict could not be read, so Review runs again." };
+      return repairStage(ctx, s, output, attempt, loop, halt, opts);
+    },
     planNoChange: () => halt.planNoChange ?? null,
     skipStage: async (s) => {
       if (!isFactoryLoop(loop)) return null;
@@ -1100,7 +1105,7 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
         if (factoryRole(s) !== "reviewGate") return null;
         const implement = loop.config.stages.find((c) => c.enabled && factoryRole(c) === "implement");
         const review = await readRunFile(ctx, REVIEW_PATH);
-        // Only a review that asks for changes loops back; a missing or approving verdict falls through to the normal gate repair.
+        // Only a review that asks for changes loops back; a missing or unreadable verdict runs Review again (see repair).
         const lines = (review ?? "").split("\n").map((l) => l.trim()).filter((l) => l !== "");
         const asksForChanges = lines.filter((l) => l.startsWith("Verdict:")).length === 1 && lines[lines.length - 1] === "Verdict: changes";
         return implement && review && asksForChanges ? { codeStageId: implement.id, findings: review } : null;
