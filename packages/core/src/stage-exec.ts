@@ -288,7 +288,8 @@ async function runRegressionStage(ctx: StageExecContext, s: LoopStage, prefix: s
     ctx.markCancelled();
     return { ok: false, output: "Stage cancelled.", cancelled: true };
   }
-  return { ok: r.passed, output: r.checked === 0 && r.failures.length === 0 ? "No fixed faults or regression checks to re-check." : [...r.notes, ...r.failures].join("\n") };
+  if (r.checked === 0 && r.failures.length === 0) return { ok: r.passed, output: "No fixed faults or regression checks to re-check.", note: "nothing to re-check (no fixed faults or regression checks)" };
+  return { ok: r.passed, output: [...r.notes, ...r.failures].join("\n") };
 }
 
 /** A `.factory/` report path a stage must write, else null. Only these are cleared before the stage runs. */

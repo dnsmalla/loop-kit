@@ -13,7 +13,7 @@ import { plural } from "./kit/format.ts";
  * `undoneWrites` is set only on a repair whose edit to protected file(s) was reverted: the attempt counts as failed and
  * the run goes on, so the next attempt is told what was undone. Any other failed result ends or retries as before.
  */
-export interface StageRunResult { ok: boolean; output: string; durationMs?: number; usage?: { costUsd?: number }; undoneWrites?: string[]; /** Shell stages: the process exit code, and whether it timed out or was cancelled (the lint-red test reads them). */ exitCode?: number | null; timedOut?: boolean; /** The limit a timed-out stage ran under, in seconds. */ timeoutSecs?: number; cancelled?: boolean; /** Agent stages: the files the agent wrote, `.factory/` left out; absent when unknown. */ changedPaths?: string[] }
+export interface StageRunResult { ok: boolean; output: string; durationMs?: number; usage?: { costUsd?: number }; undoneWrites?: string[]; /** Shell stages: the process exit code, and whether it timed out or was cancelled (the lint-red test reads them). */ exitCode?: number | null; timedOut?: boolean; /** The limit a timed-out stage ran under, in seconds. */ timeoutSecs?: number; cancelled?: boolean; /** Agent stages: the files the agent wrote, `.factory/` left out; absent when unknown. */ changedPaths?: string[]; /** Added to the summary of a run that passes, e.g. that a check had nothing to check. */ note?: string }
 
 /** What the working tree looked like before a reviewed step ran; the review diffs against it. */
 export interface StepSnapshot { tree: string }
@@ -293,6 +293,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
   // Per stage: the protected files its last repair edited and that were reverted. The next repair is told; cleared when
   // the stage passes or a repair completes without such an edit.
   const undoneWrites = new Map<string, string[]>();
+  // By stage id: what a passed stage wants said in the run's summary (its last result counts).
+  const passNotes = new Map<string, string>();
   const undoneNote = (stageId: string): string => {
     const paths = undoneWrites.get(stageId);
     return paths === undefined ? "" : `; its last repair edited a protected file, which was undone: ${paths.join(", ")}`;
@@ -557,6 +559,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: typeof endNow === "string" ? endNow : `passed after ${iterationsUsed} iteration${plural(iterationsUsed)}`, ...(typeof endNow === "string" ? { noChange: true } : {}) };
       }
       if (result.ok) undoneWrites.delete(stage.id);
+      if (result.ok && result.note) passNotes.set(stage.id, result.note);
+      else passNotes.delete(stage.id);
       if (result.ok && runsOncePerRun(stage)) passedOnce.add(stage.id);
       if (result.ok && codeGroup && groupHead && groupReviewed && !reviews.closed.has(groupHead.id)) reviewDue.add(codeGroup.closerId);
       if (result.ok && codeGroup && deps.codeChanged) groupCodeChanged.set(codeGroup.closerId, await Promise.resolve().then(() => deps.codeChanged?.() ?? null).catch(() => null));
@@ -702,7 +706,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     }
     if (!failed) {
       iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
-      return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: `passed after ${iterationsUsed} iteration${plural(iterationsUsed)}` };
+      return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: [`passed after ${iterationsUsed} iteration${plural(iterationsUsed)}`, ...passNotes.values()].join("; ") };
     }
     // A halt raised by the blocking stage itself (its agent call wrote something it must not) ends the run before any repair.
     const haltAfterFailure = haltedOutcome();

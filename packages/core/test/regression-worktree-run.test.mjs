@@ -114,3 +114,11 @@ test("a worktree run in a code/<repo> project reads the project faults and the r
   assert.deepEqual(verifiedRels(hostCalls), ["code/app/system/faults/r.md", "system/faults/p.md"]);
   assert.ok(listed.every((p) => !p.includes("loop-worktrees")), "no fault folder inside the worktree is read");
 });
+
+test("a sweep with nothing to re-check says so in its note", async () => {
+  const ctx = fakeCtx(null, [], []);
+  ctx.fs.list = async () => ({ entries: [] });
+  const result = await runOneStage(ctx, stage, target, [], { reason: null, isError: false });
+  assert.equal(result.ok, true);
+  assert.match(result.note, /nothing to re-check/);
+});
