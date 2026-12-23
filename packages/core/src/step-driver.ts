@@ -6,6 +6,7 @@
 // run), test steps do not (the run goes on, up to a streak of blocked ones).
 import { isSetupStage } from "./loop-setup.ts";
 import { MAX_STEPS_PER_RUN, clampIterations, type LoopEngineConfig, type LoopStage } from "./model.ts";
+import { plural } from "./kit/format.ts";
 import { procOf, type ProcessId } from "./processes.ts";
 import { pauseBetween, runBudget, runNativeLoop, stepReviewNote, type LoopIterationOutcome, type LoopRunOutcome, type RunnerDeps, type StageOutcome, type StepReviewOutcome } from "./runner.ts";
 
@@ -57,6 +58,14 @@ export interface StepRecipe {
   blockedStreak: number;
   /** When the plan has no todo step but this run applied some, re-run the planning stages once: the plan may open a next area. */
   replanWhenDone?: boolean;
+}
+
+/** What an empty plan leaves out, so "no todo steps" does not read as "everything is covered". */
+function leftOut(r: StepRecipe, plan: string): string {
+  const blocked = plan.split("\n").filter((l) => headerOf(r).exec(l)?.[2] === "blocked").length;
+  const big = (/^## Refactor first\n([\s\S]*?)(?=\n#|$(?![\s\S]))/m.exec(plan)?.[1] ?? "").split("\n").filter((l) => l.startsWith("- ")).length;
+  const parts = [...(blocked ? [`${blocked} blocked`] : []), ...(big ? [`${big} file${plural(big)} too big to test until split (Refactor first)`] : [])];
+  return parts.length ? ` (${parts.join(", ")})` : "";
 }
 
 const headerOf = (r: StepRecipe) => new RegExp(`^###\\s+(${r.prefix}\\d+)\\b.*\\(status:\\s*(todo|done|skipped|blocked)\\)\\s*$`);
@@ -243,7 +252,7 @@ export async function runSteps(r: StepRecipe, config: LoopEngineConfig, deps: Ru
       todo = nextTodo(r, await opts.readPlan());
       if (!todo) { note = `plan complete: no todo ${r.nouns} left`; break; }
     }
-    if (!todo) { note = applied.length ? "" : `no todo ${r.nouns} in the plan`; break; }
+    if (!todo) { note = applied.length ? "" : `no todo ${r.nouns} in the plan${leftOut(r, planText)}`; break; }
     if (k > max) { note = `${r.noun} limit (${max}) reached`; break; }
     const left = remaining(costUsd);
     const out = exhausted(left);

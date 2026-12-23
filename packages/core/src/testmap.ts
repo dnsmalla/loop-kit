@@ -8,6 +8,7 @@ import { isTestFileName, isTestPath } from "./protected.ts";
 import { pytestCommand } from "./environment.ts";
 import { GRAPH_READ_MAX } from "./codegraph.ts";
 import { plural } from "./kit/format.ts";
+import { ANSI } from "./lint-baseline.ts";
 
 export interface TestRoot { packageDir: string; testDir: string; runner: string; command: string; languages: string[] }
 export interface TestStructure { generatedAt: string; roots: TestRoot[]; status: "ok" | "missing"; notes: string[] }
@@ -153,6 +154,24 @@ function tokensOf(text: string): Set<string> {
   return out;
 }
 
+/**
+ * The names a test uses to reach a source file: every token of its Python import statements and of its quoted paths or
+ * dotted names (a JS import, a mock target, a file the test reads).
+ */
+function importedNames(text: string): Set<string> {
+  const refs = [...text.matchAll(/^[ \t]*(?:from[ \t]+\S+[ \t]+import[ \t]+(?:\([^)]*\)|[^\n]*)|import[ \t]+[^\n]*)/gm), ...text.matchAll(/["'`][\w@~$()[\].\/-]*[.\/][\w@~$()[\].\/-]*["'`]/g)];
+  return new Set(refs.flatMap((m) => m[0].match(/[A-Za-z0-9_-]+/g) ?? []));
+}
+
+/** Languages whose tests import the file under test by its name. In the others (Swift, Go, Kotlin, Rust) a file's base
+ *  name shows up only as the type or function it holds, so any mention counts there. */
+const IMPORTS_BY_FILE = /\.(py|ts|tsx|js|mjs|cjs)$/;
+
+interface TestFile { path: string; tokens: Set<string>; imported: Set<string> }
+
+/** The tests that reach a source file by its base name. A word in a comment or a variable is not a test of the file. */
+const namesFile = (t: TestFile, path: string, base: string): boolean => base !== "" && (IMPORTS_BY_FILE.test(path) ? t.imported : t.tokens).has(base);
+
 const TEST_MARKER = /(describe|it|test|specify|@Test|def test_|func test[A-Z])/;
 
 export const CODE_FILE = /\.(py|ts|tsx|js|mjs|cjs|swift|kt|go|rs)$/;
@@ -174,7 +193,7 @@ async function sourceFiles(fs: TestMapFs, repoPrefix: string, structure: TestStr
 /** `scope` keeps only the source entries inside that folder ("" = all). Test files and roots are never filtered: tests may sit outside it. */
 export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure: TestStructure, graphPath: string, now = new Date(), scope = ""): Promise<TestMap> {
   const prefix = repoPrefix ? `${repoPrefix}/` : "";
-  const tests: { path: string; tokens: Set<string> }[] = [];
+  const tests: TestFile[] = [];
   const notes: string[] = [];
   const report = { stopped: false };
   for (const root of structure.roots) {
@@ -183,7 +202,7 @@ export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure:
       const text = await file(fs, f);
       if (text === null || !TEST_MARKER.test(text)) continue;
       const rel = repoPrefix && f.startsWith(`${repoPrefix}/`) ? f.slice(repoPrefix.length + 1) : f;
-      tests.push({ path: rel, tokens: tokensOf(text) });
+      tests.push({ path: rel, tokens: tokensOf(text), imported: importedNames(text) });
     }
   }
   const entries: TestMapEntry[] = [];
@@ -206,7 +225,7 @@ export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure:
         const base = f.name?.replace(/\.[^.]+$/, "") ?? f.path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
         for (const fn of f.functions ?? []) {
           if (!fn.name || fn.name.startsWith("_") || ["init", "deinit", "body", "main", "description"].includes(fn.name)) continue;
-          const testedBy = tests.filter((t) => t.tokens.has(fn.name!) || (base !== "" && t.tokens.has(base))).map((t) => t.path).sort();
+          const testedBy = tests.filter((t) => t.tokens.has(fn.name!) || namesFile(t, f.path!, base)).map((t) => t.path).sort();
           entries.push({ path: f.path, function: fn.name, line: fn.line ?? 1, fanIn: (f.usedBy?.length ?? 0) + (f.imports?.length ?? 0), loc: f.loc ?? 0, testedBy });
         }
       }
@@ -215,18 +234,18 @@ export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure:
         const path = n.metadata?.path ?? n.metadata?.source_file;
         if (!path || !pathInside(scope, path)) continue;
         const base = path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
-        const testedBy = tests.filter((t) => t.tokens.has(n.title!) || (base !== "" && t.tokens.has(base))).map((t) => t.path).sort();
+        const testedBy = tests.filter((t) => t.tokens.has(n.title!) || namesFile(t, path, base)).map((t) => t.path).sort();
         entries.push({ path, function: n.title, line: n.metadata?.line ?? 1, fanIn: 0, loc: 0, testedBy });
       }
     } catch { source = "files"; }
   }
   if (entries.length === 0) {
-    // No usable graph: every source file is an entry, "tested" when a test names its base name (the graph path's rule).
+    // No usable graph: every source file is an entry, "tested" when a test reaches it by its base name (the graph path's rule).
     source = "files";
     for (const rel of await sourceFiles(fs, repoPrefix, structure, report)) {
       if (!pathInside(scope, rel)) continue;
       const base = rel.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
-      const testedBy = tests.filter((t) => t.tokens.has(base)).map((t) => t.path).sort();
+      const testedBy = tests.filter((t) => namesFile(t, rel, base)).map((t) => t.path).sort();
       entries.push({ path: rel, function: "*", line: 1, fanIn: 0, loc: 0, testedBy });
     }
   }
@@ -269,7 +288,7 @@ export interface LedgerDiff { newFailures: string[]; stillFailing: string[]; fix
 export function parseTestResults(output: string): { failing: string[]; passing: string[] } {
   const failing = new Set<string>(); const passing = new Set<string>();
   const fileMarks = new Map<string, string>(); // pytest progress lines: file -> concatenated marks
-  for (const line of output.split("\n")) {
+  for (const line of output.replace(ANSI, "").split("\n")) {
     let m = /Test Case '-\[([^\]]+)\]'\s+(passed|failed)/.exec(line);
     if (m) { (m[2] === "passed" ? passing : failing).add(m[1]); continue; }
     m = /(?:✔|✓|✕|✗|×)\s+(?:Test\s+)?"([^"]+)"\s+(passed|failed)/i.exec(line);

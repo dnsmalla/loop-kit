@@ -53,6 +53,8 @@ function testFileFor(path: string, structure: TestStructure): string | null {
   return `${root.testDir}/${base}.test.${ext === "ts" || ext === "tsx" ? "ts" : "mjs"}`;
 }
 
+/** Usage examples and root setup scripts: runnable, but not the project's logic, so they never take a step. */
+const notLogic = (path: string) => /(^|\/)examples\//.test(path) || /^setup[^/]*\.py$/.test(path) || /\/setup\.py$/.test(path);
 const vendored = (path: string) => path.split("/").some((seg) => SKIP.has(seg));
 /** A folder with more source files than this is split into its sub-folders as areas of their own. */
 export const AREA_SPLIT = 40;
@@ -96,7 +98,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
     files.set(e.path, f);
   }
   const untested = (path: string) => { const f = files.get(path); return f !== undefined && !f.tested ? f : null; };
-  const eligible = (path: string) => !isTestPath(path) && !isTestFileName(path) && !vendored(path);
+  const eligible = (path: string) => !isTestPath(path) && !isTestFileName(path) && !vendored(path) && !notLogic(path);
   // Source files only: a test Test Write adds beside the code must not push its folder over the split threshold.
   const areaOf = areaIndex([...files.keys()].filter(eligible));
 
@@ -113,7 +115,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   for (const s of prev.steps) {
     if (s.status !== "todo") { keep.push(s); continue; }
     const f = files.get(s.path);
-    if (!f) continue; // the file is gone (or left the map's scope): a todo step is dropped, never a finished one
+    if (!f || notLogic(s.path)) continue; // the file is gone, left the map's scope or is no logic: a todo step is dropped, never a finished one
     keep.push(f.tested ? { ...s, status: "done" } : { ...s, body: bodyOf(s.path) });
   }
   const refactorFirst: { path: string; loc: number }[] = [];

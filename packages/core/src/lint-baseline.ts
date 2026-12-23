@@ -11,7 +11,8 @@ const LOCATED = /^(\S.*?):\d+(?::\d+)?:\s*(.*)$/;
 const TSC = /^(\S.*?)\(\d+,\d+\):\s*(.*)$/;
 // eslint stylish: a file header line, then indented `line:col  severity  message  rule` lines.
 const STYLISH = /^\s+\d+:\d+\s+(.*)$/;
-const ANSI = /\x1b\[[0-9;]*m/g;
+/** Colour codes in a tool's terminal output. */
+export const ANSI = /\x1b\[[0-9;]*m/g;
 const norm = (text: string): string => text.replace(ANSI, "").replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
 
 /** The findings a linter printed, or null when its output is in none of the known formats. */

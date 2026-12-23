@@ -346,3 +346,16 @@ test("another step finished by code after the apply skill keeps its mark", async
   await runTestSteps(cfg({ maxPassesPerRun: 1 }), deps, opts);
   assert.match(st.plan, /### T3 a\/T3\.py \(status: done\)/);
 });
+
+test("examples and setup scripts take no step, and a todo step for one is dropped", () => {
+  const m = map([entry("examples/basic.py"), entry("setup_module.py"), entry("pkg/setup.py"), entry("src/setup_logging.py"), entry("src/core.py")]);
+  const old = "# Test plan\n\n### T1 examples/basic.py (status: todo)\n- Area: examples\n\n### T2 examples/kept.py (status: done)\n";
+  assert.deepEqual(heads(mergeTestPlan(old, m, structure).plan).sort(), ["T2 examples/kept.py done", "T3 src/core.py todo", "T4 src/setup_logging.py todo"]);
+});
+
+test("a run with no todo step says what the plan left out", async () => {
+  const run = async (plan) => { const { deps, opts } = fake(plan); return (await runTestSteps(cfg(), deps, opts)).statusSummary; };
+  assert.equal(await run("### T1 a/T1.py (status: done)\n"), "0 steps done; no todo steps in the plan");
+  assert.equal(await run("### T1 a/T1.py (status: blocked)\n- Blocked: x\n\n## Refactor first\n\nOver 500 lines: split before testing.\n- a/big.py (900 lines)\n- a/huge.py (1200 lines)\n"),
+    "0 steps done; no todo steps in the plan (1 blocked, 2 files too big to test until split (Refactor first))");
+});

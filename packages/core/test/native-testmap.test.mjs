@@ -273,7 +273,7 @@ test("a scoped test map without a graph lists only the source files inside the f
 });
 
 test("a graph over the read cap falls back to file matching and says so in the map's notes", async () => {
-  const files = { "tests/a.test.ts": "test('adds', () => { math.add(1,2) })", "src/math.ts": "export function add() {}" };
+  const files = { "tests/a.test.ts": "import * as math from '../src/math.ts'; test('adds', () => { math.add(1,2) })", "src/math.ts": "export function add() {}" };
   const fs = {
     async read(p, max) {
       if (p === "system/graph/graph.json") return { status: "too_large", size: 40 * 1024 * 1024, text: null };
@@ -341,4 +341,29 @@ test("an unusual folder name is quoted into one cd argument; one with & is skipp
   assert.deepEqual(s.roots.map((r) => r.command).sort(), ["cd 'x;touch pwned' && npm test", "cd 'テスト 用' && npm test", "cd web && npm test"].sort());
   assert.ok(s.notes.some((n) => n.startsWith("a&b:")));
   assert.equal(m.cdArg("it's"), "'it'\\''s'");
+});
+
+test("coloured pytest output is parsed like plain output", () => {
+  const out = "\x1b[32mPASSED\x1b[0m tests/test_a.py::\x1b[1mtest_ok\x1b[0m\n\x1b[31mFAILED\x1b[0m tests/test_a.py::\x1b[1mtest_bad\x1b[0m - assert 1 == 2\n";
+  assert.deepEqual(m.parseTestResults(out), { passing: ["tests/test_a.py::test_ok"], failing: ["tests/test_a.py::test_bad"] });
+});
+
+test("a Python or JS file is tested by name only when a test imports or names its path; a word in a comment does not count", async () => {
+  const graph = JSON.stringify({ files: ["pkg/entity_dict.py", "pkg/direct.py", "pkg/multi.py", "pkg/patched.py", "web/foo-bar.ts", "web/[id]/route.ts", "app/Store.swift"].map((path) => ({ path, functions: [{ name: "zz_unnamed", line: 1 }] })) });
+  const files = {
+    "g.json": graph,
+    "tests/test_x.py": "# entity_dict is covered elsewhere\nfrom pkg.direct import run\nfrom pkg import (\n    multi,\n)\ndef test_x(mocker):\n    entity_dict = {}\n    mocker.patch('pkg.patched.call')\n",
+    "tests/a.test.ts": "import { go } from '../web/foo-bar.ts';\nimport {\n  GET,\n} from '../web/[id]/route';\ntest('goes', () => go());\n",
+    "tests/StoreTests.swift": "func testStore() { _ = Store() }",
+  };
+  const fs = {
+    async read(p) { if (!(p in files)) throw Object.assign(new Error("missing"), { code: "not_found" }); return { status: "ok", text: files[p] }; },
+    async list(dir) { return { entries: dir === "tests" ? Object.keys(files).filter((p) => p.startsWith("tests/")).map((path) => ({ name: path.slice(6), kind: "file", path })) : [] }; },
+    async create() {}, async write() {},
+  };
+  const structure = { generatedAt: "", status: "ok", notes: [], roots: [{ packageDir: "", testDir: "tests", runner: "pytest", command: "pytest", languages: ["py"] }] };
+  const map = await m.buildTestMap(fs, "", structure, "g.json");
+  assert.deepEqual(Object.fromEntries(map.entries.map((e) => [e.path, e.testedBy.length > 0])), {
+    "pkg/entity_dict.py": false, "pkg/direct.py": true, "pkg/multi.py": true, "pkg/patched.py": true, "web/foo-bar.ts": true, "web/[id]/route.ts": true, "app/Store.swift": true,
+  });
 });
