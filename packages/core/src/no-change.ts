@@ -26,9 +26,9 @@ export interface StepsNeeded { testGaps: string | null; docReview: string | null
 
 function skipReasonFor(section: string | null, label: string): string | null {
   if (section === null) return null;
-  const m = new RegExp(`^\\s*${label}\\s*:\\s*(yes|no)(?:\\s*[—-]\\s*(.+))?\\s*$`, "im").exec(section);
+  const m = new RegExp(`^\\s*(?:[-*]\\s+)?\\**${label}\\**\\s*:\\s*\\**\\s*(yes|no)\\b\\**(?:[ \\t]*[—–-][ \\t]*(.+)|\\s*\\((.+)\\)\\.?|\\.)?\\s*$`, "im").exec(section);
   if (!m || m[1]!.toLowerCase() !== "no") return null;
-  return cutCodePoints((m[2] ? m[2].trim() : "") || BOSS_DEFAULT_REASON, MAX_REASON);
+  return cutCodePoints((m[2] ?? m[3] ?? "").trim() || BOSS_DEFAULT_REASON, MAX_REASON);
 }
 
 /** The text under the last "## Steps needed" heading, up to the next heading of the same or a higher level; null without one.

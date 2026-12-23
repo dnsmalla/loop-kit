@@ -196,3 +196,11 @@ test("boss: a skip reason cut at the limit never ends in a lone surrogate", asyn
   assert.equal(r.testGaps, "a".repeat(199) + "😀");
   assert.doesNotThrow(() => encodeURIComponent(r.testGaps));
 });
+
+test("boss: a list item, bold label or bracketed reason is still read; other text after no is not", async () => {
+  const parse = await stepsNeeded();
+  for (const line of ["- Test gaps: no — docs only", "- **Test gaps:** no — docs only", "* **Test gaps**: **no** — docs only", "Test gaps: no (docs only)", "Test gaps: no (docs only)."]) assert.equal(parse(withSteps(line)).testGaps, "docs only", line);
+  assert.equal(parse(withSteps("Test gaps: no.")).testGaps, "Plan found it is not needed");
+  assert.equal(parse(withSteps("- Test gaps: no\n- Doc review: yes")).testGaps, "Plan found it is not needed", "the next list item is not the reason");
+  for (const line of ["Test gaps: not sure", "Test gaps: no idea yet", "- Test gaps: yes — no tests exist"]) assert.equal(parse(withSteps(line)).testGaps, null, line);
+});
