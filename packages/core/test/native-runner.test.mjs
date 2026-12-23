@@ -1510,3 +1510,19 @@ test("re-verify: a Stop at the end of a round with a failing check keeps that ro
   assert.equal(out.iterations.length, 1, "the round that ran is recorded");
   assert.deepEqual(out.iterations[0].stages.map((o) => o.stage.id), ["impl", "v", "gaps", "v"]);
 });
+
+test("a passed stage's note is in the run summary, from its last result only", async () => {
+  const run = async (results) => { let n = 0; return runNativeLoop(cfg([stage("a", "A"), stage("b", "B")]), { async runStage(s) { return s.id === "a" ? results[Math.min(n++, results.length - 1)] : { ok: n > 1 || results.length === 1, output: "x" }; }, async repair() { return { ok: true, output: "" }; }, log() {} }); };
+  assert.equal((await run([{ ok: true, output: "", note: "nothing to re-check" }])).statusSummary, "passed after 1 iteration; nothing to re-check");
+  assert.equal((await run([{ ok: true, output: "", note: "nothing to re-check" }, { ok: true, output: "" }])).statusSummary, "passed after 2 iterations");
+});
+
+test("the plan and doc writers run once: a repaired check does not pay for them again", async () => {
+  for (const [index, write, check] of [["plan.index", "plan.director", "check.plan"], ["docs.index", "docs.write", "check.docs"]]) {
+    const order = [];
+    let checks = 0;
+    const s = (process) => stage(process, process, { process, kind: process.startsWith("check.") ? "artifactCheck" : "skill", outputPath: "llm-doc/loop/x" });
+    await runNativeLoop(cfg([s(index), s(write), s(check)]), { async runStage(x) { order.push(x.id); return { ok: x.id !== check || ++checks > 1, output: "too long" }; }, async repair() { order.push("repair"); return { ok: true, output: "" }; }, log() {} });
+    assert.deepEqual(order, [index, write, check, "repair", check]);
+  }
+});

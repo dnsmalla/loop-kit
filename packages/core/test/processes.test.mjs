@@ -183,3 +183,9 @@ test("a Factory code-writing step is exempt from the default test globs only: th
   assert.deepEqual(judged, ["migrations/001.sql", "docs/out-of-scope.md", "system/self-improvement/memory.md", "system/loop.json", ".github/workflows/ci.yml"]);
   assert.deepEqual(guardedPaths({ ...loop, scopeGlobs: [], config: { extraProtectedGlobs: [] } }, stage, ["docs/x.md", "migrations/001.sql"]), [], "no globs set: exempt as before");
 });
+
+test("the page writer runs once per run; a doc step that documents the changed code runs every round", () => {
+  const writer = specOf("docs").config.stages.find((s) => s.defaultKey === "doc-writer");
+  assert.equal(runsOncePerRun(writer), true);
+  assert.equal(runsOncePerRun({ ...writer, id: "custom/doc-review-3", defaultKey: null, name: "Doc review", outputPath: ".", runOnce: false }), false);
+});

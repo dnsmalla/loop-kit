@@ -5,6 +5,7 @@
 import { NO_CHANGE_STATUS, cutCodePoints } from "./no-change.ts";
 import { clampIterations, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { PROCESS_BY_ID, procOf } from "./processes.ts";
+import { writeScopeFor } from "./factory.ts";
 import { effectiveReviewAfter } from "./review.ts";
 import { LOOPBACK_IDENTICAL_STOP, LOOPBACK_MAX_ROUNDS, LOOPBACK_STOPPED_CODE, failureSignature, findingsText, headAndTail, groupOfCode, groupOfVerify, loopbackGroups, stoppedSummary, unchangedSummary, baselineSummary, noFixSummary, stuckReason, type FindingsEntry, type LoopbackContext, type LoopbackGroup, type LoopbackSummary } from "./loopback.ts";
 import { plural } from "./kit/format.ts";
@@ -34,6 +35,9 @@ export function stepReviewLogLine(stageName: string, r: Pick<StepReviewResult, "
  *  The refactor Test Baseline is one too: a loopback round would otherwise re-run it on the batch's broken tree. */
 export function runsOncePerRun(stage: LoopStage): boolean {
   const p = procOf(stage);
+  // A doc-writer step that documents the changed code itself (the Factory's Doc review) must see every round's changes;
+  // only the one that fills the `llm-doc/` page tree is the costly once-per-run writer.
+  if (p === "docs.write" && writeScopeFor(stage) !== "llm-doc") return stage.runOnce;
   return stage.runOnce || (p !== undefined && PROCESS_BY_ID[p].requires.runOnce === true);
 }
 export type ProgressEvent =
