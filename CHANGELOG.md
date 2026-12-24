@@ -10,6 +10,14 @@
   can repair a graph the tool got wrong.
 - Core: an AI repair in a Refactoring loop is told to keep public names, signatures and return types, and to follow the
   project's rules. A repair of an import cycle once changed what a public method returns.
+- Core: a loop has its own file size limit (`maxFileLines`, default 500, 200 to 5000). The graph check, `GRAPH.md`,
+  `RULES.md`, the planner's prompt and the Test loop's step plan all use it.
+- Core: Refactor Conform and the step review of a refactor batch get a list of the public names and Python signatures the
+  batch took from the callers of a file. A plan can no longer allow such a change by describing it; only a rule or the
+  loop's goal can.
+- Core: a refactor batch that is skipped leaves no code behind, and one that changed no file counts as skipped instead of
+  failing the step.
+- Core: an Input path that is a file is refused with "is not a folder", and says how to work on one file.
 - Autotasks: removed the folder and skill picker helpers (`folders.ts`, `skills.ts`). No Auto Task reads an input folder, an
   output folder or a skill, and llm-ide no longer shows those settings.
 - Core: Refactor Conform gets the diff of the batch just applied and may fix only its added lines. Changing code in a file the
