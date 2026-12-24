@@ -484,7 +484,7 @@
           {
             "allowsRepair": false,
             "defaultKey": "refactor-plan",
-            "defaultRevision": 7,
+            "defaultRevision": 8,
             "enabled": true,
             "id": "refactor/refactor-plan",
             "isDefault": true,

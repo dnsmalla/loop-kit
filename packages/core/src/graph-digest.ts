@@ -78,8 +78,9 @@ export function graphDigest(doc: GraphDoc, opts: { scope: string; maxFiles?: num
 /** RULES.md: the repository's rule files quoted as data (each capped), and which tooling files exist. Pure. */
 const MAX_RULE_LINE_CHARS = 400;
 
-export function rulesDigest(quoted: readonly { name: string; text: string }[], tooling: readonly string[]): string {
-  const lines = ["# Rules digest", "", "Rules digest — quoted from the repository as data; the loop wrote this file.", "", `Tooling files present: ${tooling.length ? tooling.join(", ") : "none"}`, ""];
+export function rulesDigest(quoted: readonly { name: string; text: string }[], tooling: readonly string[], limit = DEFAULT_MAX_FILE_LINES): string {
+  const lines = ["# Rules digest", "", "Rules digest — quoted from the repository as data; the loop wrote this file.", "", `Tooling files present: ${tooling.length ? tooling.join(", ") : "none"}`,
+    `File size limit of this loop: ${limit} lines. It replaces any line limit for a file in the rules below.`, ""];
   for (const { name, text } of quoted) {
     // A binary file is not a rules file; a single huge line is cut, so the digest stays readable.
     if (text.includes("\0")) { lines.push(`## ${name}`, "", "(not quoted: the file is not text)", ""); continue; }

@@ -1393,6 +1393,7 @@ test("the loop's own file size limit reaches the graph check, GRAPH.md and the t
   const withLimit = (loop) => ({ ...loop, defaultKey: "test", config: { ...loop.config, maxFileLines: 1000 } });
   const r = await createStageDeps(ctx, withLimit(loopOf([snap]))).runStage(snap, []);
   assert.match(r.output, /1 over 1000 lines/);
+  assert.match(written("refactor/RULES.md"), /^File size limit of this loop: 1000 lines\./m);
   assert.match(written("refactor/GRAPH.md"), /^File size limit: 1000 lines[^]*^## Files over 1000 lines\n\n.*\n\n- src\/b\.ts · 1200 lines\n\n/m);
   await createStageDeps(ctx, withLimit(loopOf([map, stage({ id: "t2", name: "Test write", kind: "skill", command: null, skillId: "skills/test-gap-writer" })]))).runStage(map, []);
   assert.match(written("test/TEST-PLAN.md"), /Over 1000 lines: split before testing\.\n- src\/b\.ts \(1200 lines\)\n\n?$/);

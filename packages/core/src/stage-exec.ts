@@ -803,7 +803,7 @@ async function writeRefactorDigests(ctx: StageExecContext, prefix: string, scope
     }
     const names = (await ctx.fs.list(prefix || ".")).entries.map((e) => e.name);
     const tooling = names.filter((n) => ["pyproject.toml", "package.json", "Makefile", "ruff.toml"].includes(n) || /^\.eslintrc/.test(n) || /^eslint\.config\./.test(n));
-    return rulesDigest(quoted, tooling);
+    return rulesDigest(quoted, tooling, limit);
   });
 }
 
