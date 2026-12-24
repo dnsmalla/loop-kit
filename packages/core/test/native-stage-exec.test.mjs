@@ -359,6 +359,17 @@ test("every repair message says protected files are read-only and that a wrong t
   assert.equal(/undone/.test(calls[0][1].body.message), false, "no undo note on a first attempt");
 });
 
+test("a repair in a refactoring loop is told to keep public names and signatures; one in another loop is not", async () => {
+  const { core, calls } = fakeCore({ reply: "fixed", resultSubtype: "success", changedPaths: ["src/a.ts"], createdPaths: [] });
+  const s = stage();
+  const apply = stage({ id: "apply", kind: "skill", skillId: "skills/refactor-apply", defaultKey: "refactor-apply" });
+  const refactor = { ...regressionLoopOf(s), config: { ...regressionLoopOf(s).config, stages: [apply, s] } };
+  for (const [loop, sent] of [[refactor, true], [regressionLoopOf(s), false]]) {
+    await createStageDeps(ctxOf({ core }).ctx, loop).repair(s, "cycles 0 → 1", 1);
+    assert.equal(/keep every public name importable .* signature and return type/.test(calls.at(-1)[1].body.message), sent);
+  }
+});
+
 test("the read-only note is sent under revert and stop, and not under warn or off where nothing is undone", async () => {
   const { core, calls } = fakeCore({ reply: "fixed", resultSubtype: "success", changedPaths: ["src/a.ts"], createdPaths: [] });
   const note = /Protected files .* are read-only/;

@@ -867,6 +867,8 @@ const PROTECTED_READ_ONLY_NOTE = "Protected files (tests, build and test config,
 /** The read-only note only where the policy acts on protected writes; under warn or off it would be a false claim. */
 const protectedReadOnlyLines = (target: LoopDefinition): string[] => (["revert", "stop"].includes(target.config.protectedPathPolicy) ? [PROTECTED_READ_ONLY_NOTE] : []);
 
+const REFACTOR_REPAIR_NOTE = "This loop only restructures code: keep every public name importable from its file, and every signature and return type, as they are unless the batch's Intent in llm-doc/loop/refactor/REFACTOR.md says otherwise, and follow RULES.md beside it. An import inside a function or only for types still counts towards a cycle.";
+
 async function repairStage(ctx: StageExecContext, s: LoopStage, output: string, attempt: number, target: LoopDefinition, halt: HaltState, opts?: { review?: boolean; undone?: readonly string[] }): Promise<StageRunResult> {
   // The reason an earlier attempt's protected edit was undone, so this one fixes the source instead of the same file.
   const undoneLine = opts?.undone?.length ? [`Your last attempt edited a protected file (${opts.undone.join(", ")}); the change was undone. Fix the source code instead.`] : [];
@@ -878,6 +880,8 @@ async function repairStage(ctx: StageExecContext, s: LoopStage, output: string, 
   if (lessons) message.push(lessons);
   if (target.goal) message.push(`Loop goal: ${target.goal}`);
   if (target.acceptanceCriteria) message.push(`Acceptance criteria: ${target.acceptanceCriteria}`);
+  // A repair is not reviewed, so it is told what the refactor skills are told.
+  if (hasProcess(target, "refactor.apply")) message.push(REFACTOR_REPAIR_NOTE);
   message.push(...runCommandLines(ctx.runCommand));
   // NOTE: kept out of FACTORY_REPAIR_HINT, which a generated registry pins byte for byte.
   if (isFactoryLoop(target)) message.push(FACTORY_REPAIR_HINT, "If .factory/HUMAN-REVIEW.md exists, read it first.");

@@ -8,6 +8,8 @@
   reads as unknown, never as 0 lines, and is not compared.
 - Core: a failed graph snapshot ends the run at once. The loop used to pay for AI repairs, but no edit to the project
   can repair a graph the tool got wrong.
+- Core: an AI repair in a Refactoring loop is told to keep public names, signatures and return types, and to follow the
+  project's rules. A repair of an import cycle once changed what a public method returns.
 - Autotasks: removed the folder and skill picker helpers (`folders.ts`, `skills.ts`). No Auto Task reads an input folder, an
   output folder or a skill, and llm-ide no longer shows those settings.
 - Core: Refactor Conform gets the diff of the batch just applied and may fix only its added lines. Changing code in a file the
