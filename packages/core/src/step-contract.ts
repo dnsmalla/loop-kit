@@ -30,6 +30,9 @@ const BATCH_HEADER = /^###\s+R(\d+)\b.*\(status:\s*(todo|done|skipped|blocked)\)
 // Agents often set the whole line, or its label, in bold or code: `**Covered: T3 src/a.py — x**`,
 // or list it as a bullet: `- Covered: none — x`, `1. Covered: src/a.py — x`.
 const COVERED = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_`]*Covered:[*_`]*\s*(?:T\d+\s+)?(\S+)/;
+// `Covered: src/a.py — none (moved later in this batch)`: names a file only to say no test was written for it.
+// `none` must end its word (`None input raises` is a test of a file), so only a closing mark or a punctuation/dash/end follows.
+const COVERED_NONE = /Covered:[*_`]*\s*(?:T\d+\s+)?\S+\s+(?:—|–|--?)\s+[*_`]*none[*_`]*\s*(?:[(,.;:]|—|–|--?|$)/i;
 // The prompt's own example, quoted back (`Covered: T<n> <path> — <behaviours>`), is not a result.
 const PLACEHOLDER = /<[a-z][a-z ]*>/i;
 const APPLIED = /Applied:\s*R(\d+)/;
@@ -56,6 +59,7 @@ async function checkPlanner(input: SkillResultInput): Promise<string | null> {
 async function checkTestWriter(input: SkillResultInput): Promise<string | null> {
   const covered = lines(input.reply).flatMap((l) => {
     const m = PLACEHOLDER.test(l) ? null : COVERED.exec(l);
+    if (m && COVERED_NONE.test(l)) return ["none"];
     // The path is the first word: `Covered: a.py — x`, `Covered: a.py, b.py — x`, `Covered: **a.py**`, `Covered: ./a.py`.
     return m ? [m[1].replace(/[`*]/g, "").replace(/^_+|_+$/g, "").replace(/[,;:]+$/, "").replace(/^\.\//, "")] : [];
   });

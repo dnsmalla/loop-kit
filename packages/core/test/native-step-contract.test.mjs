@@ -130,6 +130,20 @@ test("Factory and custom agents report through files, so an empty reply is not a
   }
 });
 
+test("test-gap-writer: a Covered file whose note starts with None is still checked for the file", async () => {
+  const exists = async () => false;
+  const reply = "Covered: src/x.py — None input raises";
+  assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists })), "Covered names src/x.py but that file does not exist");
+});
+
+test("test-gap-writer: none ends its note with a mark, punctuation, a dash or the end of the line", async () => {
+  const exists = async () => { throw new Error("no file must be checked for Covered: none"); };
+  for (const note of ["none", "none.", "none;", "none:", "none,", "none (moved later)", "none — trivial", "none - trivial", "*none*", "_none_", "`none`", "**none**"]) {
+    const reply = `Covered: src/x.py — ${note}`;
+    assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists })), null, reply);
+  }
+});
+
 test("Covered lines are read leniently: first word only, markdown, commas and ./ are ignored", async () => {
   const seen = [];
   const exists = async (p) => { seen.push(p); return true; };
@@ -213,6 +227,15 @@ test("test-gap-writer: a Covered line written as a list item is still read", asy
     assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists })), null, reply);
   }
   assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: "- Covered: src/missing.py — x", exists })), "Covered names src/missing.py but that file does not exist");
+});
+
+test("test-gap-writer: a Covered line that names a file only to say none was written claims nothing", async () => {
+  const exists = async () => false;
+  for (const reply of ["Covered: delivery/cli.py — none (file does not exist yet)", "**Covered:** `src/new.py` - none, the move comes later"]) {
+    assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists })), null, reply);
+  }
+  // "none" inside a described behaviour is still a claim.
+  assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: "Covered: src/a.py — returns none for an empty cart", exists })), "Covered names src/a.py but that file does not exist");
 });
 
 test("test-gap-writer: a Covered line set in bold or code is still read; the prompt's example quoted back is not", async () => {
