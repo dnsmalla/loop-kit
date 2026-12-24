@@ -67,15 +67,21 @@ async function checkTestWriter(input: SkillResultInput): Promise<string | null> 
   return null;
 }
 
+/** The status the plan gives the batch that Apply's reply names, or null when the reply names none or the plan has no such batch. */
+export function appliedStatus(reply: string, plan: string): string | null {
+  const id = APPLIED.exec(reply)?.[1];
+  const head = id && lines(plan).find((l) => new RegExp(`^###\\s+R${id}\\b`).test(l));
+  return head ? /\(status:\s*([^)]*?)\s*\)/.exec(head)?.[1] ?? "no status" : null;
+}
+
 async function checkApply(input: SkillResultInput): Promise<string | null> {
   const m = APPLIED.exec(input.reply);
   if (!m) return "the reply has no 'Applied: R<n>' line";
   const id = `R${m[1]}`;
   const plan = await input.readPlan();
   if (plan === null) return "the plan file was not written";
-  const head = lines(plan).find((l) => new RegExp(`^###\\s+R${m[1]}\\b`).test(l));
-  if (head === undefined) return `the plan has no batch ${id}`;
-  const status = /\(status:\s*([^)]*?)\s*\)/.exec(head)?.[1] ?? "no status";
+  const status = appliedStatus(input.reply, plan);
+  if (status === null) return `the plan has no batch ${id}`;
   if (status !== "done" && status !== "skipped") return `the plan still shows ${id} as ${status} after Apply`;
   if (status === "done" && ![...input.changedPaths, ...input.createdPaths].some(isCodePath)) return `Apply marked ${id} done but changed no code`;
   return null;

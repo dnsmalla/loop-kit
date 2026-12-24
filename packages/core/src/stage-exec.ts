@@ -34,7 +34,7 @@ import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } 
 import { hasReviewFixes, reviewFixOrder, planWithReviewFixes, planWithoutReviewFixes, reviewTasks } from "./plan-review.ts";
 import { skillNotFoundText } from "./required-skills.ts";
 import { noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
-import { checkSkillResult, isCodePath, outsideBatch, planFiles } from "./step-contract.ts";
+import { appliedStatus, checkSkillResult, isCodePath, outsideBatch, planFiles } from "./step-contract.ts";
 import { AGENT_TRANSPORT_GRACE_MS, changedPathsNow, dirtyBefore, guardProtected, haltOn, normaliseRel, runChangesNow, stopReason, wroteReport } from "./stage-guard.ts";
 import { buildTestMap, cdArg, detectTestStructure, ledgerDiff, parseTestResults, readLedger, writeLedger, writeTestMap, writeTestStructure, type TestStructure } from "./testmap.ts";
 import { reviewModeOf, STEP_REVIEWS_FILE } from "./review.ts";
@@ -533,7 +533,21 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
     inputPath,
     outside,
   });
-  return problem === null ? result : { ...result, ok: false, output: `${problem}\n${reply}` };
+  if (problem !== null) return { ...result, ok: false, output: `${problem}\n${reply}` };
+  if (s.skillId === "skills/refactor-apply" && halt.applyTree) await undoSkippedBatch(ctx, halt.applyTree, reply);
+  return result;
+}
+
+/**
+ * A skipped batch leaves only its note in the plan: the agent cannot delete a file it tried out, so its code edits are
+ * undone here. Also when this call changed no code: a round sent back earlier in the same batch may have.
+ */
+async function undoSkippedBatch(ctx: StageExecContext, tree: string, reply: string): Promise<void> {
+  const plan = await readPlanText(ctx);
+  if (plan === null || appliedStatus(reply, plan) !== "skipped") return;
+  await ctx.host("loop_worktree_restore", { runId: ctx.runId, tree });
+  await ctx.fs.write(planPathFor(ctx), plan, { expected_hash: null, force: true });
+  ctx.log("the batch was skipped: the code is as it was before it");
 }
 
 /** A random check channel name (32 hex characters). */

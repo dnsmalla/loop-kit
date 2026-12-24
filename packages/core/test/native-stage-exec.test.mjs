@@ -932,6 +932,32 @@ test("a loopback round keeps the first round's batch scope even though Apply mar
   assert.doesNotMatch(messages[0], /do not start a new batch/);
 });
 
+test("a skipped batch leaves nothing but its note in the plan, also when an earlier round changed the code; a done one keeps its code", async () => {
+  const before = "### R1 Split (status: todo)\n- Files: `src/a.py`\n";
+  const run = async (rounds) => {
+    const { loop, apply } = moveRun();
+    let plan = before;
+    let trees = 0;
+    // The host puts the whole tree back, the plan included.
+    const { host, calls } = fakeHost({ loop_worktree_checkpoint: () => `tree${++trees}`, loop_worktree_restore: () => { plan = before; return null; } });
+    const fs = { ...planFs("x"), async read() { return { status: "ok", text: plan }; }, async write(_p, text) { plan = text; } };
+    let round = 0;
+    const core = { async request() {
+      const r = rounds[round++];
+      plan = before.replace("(status: todo)\n", `(status: ${r.status})\n- Note: why\n`);
+      return { reply: "Applied: R1", resultSubtype: "success", changedPaths: ["llm-doc/loop/refactor/REFACTOR.md"], createdPaths: r.created ?? [] };
+    } };
+    const deps = createStageDeps(ctxOf({ host, core, fs }).ctx, loop);
+    const results = [];
+    for (let k = 0; k < rounds.length; k++) results.push(await deps.runStage(apply, results.map((r) => ({ stage: apply, ...r }))));
+    return { ok: results.at(-1).ok, plan, restored: calls.filter(([c]) => c === "loop_worktree_restore").map(([, a]) => a.tree) };
+  };
+  const note = "### R1 Split (status: skipped)\n- Note: why\n- Files: `src/a.py`\n";
+  assert.deepEqual(await run([{ status: "skipped", created: ["src/empty.py"] }]), { ok: true, plan: note, restored: ["tree1"] });
+  assert.deepEqual(await run([{ status: "done", created: ["src/b.py"] }, { status: "skipped" }]), { ok: true, plan: note, restored: ["tree1"] });
+  assert.deepEqual((await run([{ status: "done", created: ["src/b.py"] }])).restored, []);
+});
+
 // Conform works on the batch's own diff: what changed since the tree taken before that batch's Apply first ran.
 const conformRun = (diff, reply = {}) => {
   const conform = stage({ id: "c1", name: "Refactor conform", kind: "skill", command: null, skillId: "skills/refactor-conform" });
