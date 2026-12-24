@@ -958,6 +958,20 @@ test("Conform gets the diff of the batch, measured from before Apply first ran, 
   assert.deepEqual(r.since(), ["tree1", "tree3"]);
 });
 
+test("Conform is told which public names the whole run took out of the batch's files, and nothing when there are none", async () => {
+  const head = "diff --git a/src/mod.py b/src/mod.py\n--- a/src/mod.py\n+++ b/src/mod.py\n@@ -1,3 +1 @@\n";
+  const batchOnly = { ...modDiff, text: `${head}+badName = 1\n` };
+  const whole = { ...modDiff, text: `${head}-RATE = 85\n-kept = 2\n+from src.other import kept\n` };
+  const r = conformRun((a) => (a.since ? batchOnly : whole));
+  await r.deps.runStage(r.apply, []);
+  await r.deps.runStage(r.conform, []);
+  assert.match(r.asked.at(-1)[1].body.message, /did not import back there[^]*\nsrc\/mod\.py: RATE\n[^]*import or re-export it there again/);
+  const quiet = conformRun(batchOnly);
+  await quiet.deps.runStage(quiet.apply, []);
+  await quiet.deps.runStage(quiet.conform, []);
+  assert.doesNotMatch(quiet.asked.at(-1)[1].body.message, /did not import back there/);
+});
+
 test("Conform may not change code the batch did not touch, and is not paid for when the batch changed no code", async () => {
   const other = conformRun(modDiff, { changedPaths: ["src/mod.py", "src/other.py"] });
   await other.deps.runStage(other.apply, []);
