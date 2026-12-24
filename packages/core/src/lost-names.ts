@@ -5,8 +5,9 @@ import { isTestFileName, isTestPath } from "./protected.ts";
 // A refactor may drop one on purpose, so this is a list for Conform and the step review to judge, not a failure.
 // shortcut: Python and JS/TS only. Not seen: `export *`, a `/* */` comment inside an `export { … }` list, a Python import from a
 // module that is not under a folder of the file's own path (flat layouts), a `@property`/`@staticmethod`/`@classmethod` outside
-// the `def`'s hunk or below a multi-line decorator, a nested class, and a signature whose `def` line is more than git's 3
-// context lines away from the change. Compare the parsed files when that matters.
+// the `def`'s hunk or below a multi-line decorator, a nested class, a signature whose `def` line is more than git's 3
+// context lines away from the change, and a method that went while the same change adds one with the same signature to
+// another class. Compare the parsed files when that matters.
 
 const PY_DEFINITION = /^(?:(?:async\s+)?def|class)\s+(\w+)|^(\w+)\s*(?::[^=]+)?=(?!=)/;
 const PY_IMPORT = /^from\s+([.\w]+)\s+import\s+(\()?(.*)$/;
@@ -104,7 +105,7 @@ function signatures(lines: readonly string[], side: "+" | "-"): Signature[] {
     const isHunk = line.startsWith("@@");
     const text = isHunk ? line.replace(/^@@.*?@@ ?/, "") : line.slice(1);
     // Only a visible `def` proves a function: with `*.py diff=python` git's header names the method above, not its class.
-    if (isHunk || /^\w/.test(text)) scope = /^class\s+(\w+)/.exec(text)?.[1] ?? (!isHunk && /^(?:async\s+)?def\s/.test(text) ? null : "");
+    if (/^\w/.test(text)) scope = /^class\s+(\w+)/.exec(text)?.[1] ?? (!isHunk && /^(?:async\s+)?def\s/.test(text) ? null : "");
     const def = isHunk ? null : PY_FUNCTION.exec(text);
     if (!def) return;
     const isMethod = def[1] !== "";
