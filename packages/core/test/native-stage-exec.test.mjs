@@ -1373,6 +1373,23 @@ test("a successful snapshot writes GRAPH.md and RULES.md beside the plan, in the
   assert.deepEqual(log.filter((l) => /not written/.test(l)), []);
 });
 
+test("the loop's own file size limit reaches the graph check, GRAPH.md and the test step plan", async () => {
+  const graph = JSON.stringify({ files: [{ path: "src/a.ts", name: "a.ts", loc: 700, functions: [{ name: "run", line: 1 }] }, { path: "src/b.ts", name: "b.ts", loc: 1200, functions: [{ name: "go", line: 1 }] }], calls: [] });
+  const W = "system/loop-worktrees/r1";
+  const { fs, writes } = digestFs({ "system/loop-runs/r1/graph/graph-code.json": graph });
+  const { host } = fakeHost({ graph_generate: { path: "x", nodes: 2, edges: 0 } });
+  const { ctx } = ctxOf({ host, fs });
+  const written = (name) => writes.findLast(([p]) => p === `${W}/llm-doc/loop/${name}`)[1];
+  const snap = stage({ id: "g1", name: "Graph", kind: "codeGraph", command: null, graphOp: "snapshot" });
+  const map = stage({ id: "t1", name: "Test map", kind: "testMap", command: null, testOp: "map" });
+  const withLimit = (loop) => ({ ...loop, defaultKey: "test", config: { ...loop.config, maxFileLines: 1000 } });
+  const r = await createStageDeps(ctx, withLimit(loopOf([snap]))).runStage(snap, []);
+  assert.match(r.output, /1 over 1000 lines/);
+  assert.match(written("refactor/GRAPH.md"), /^File size limit: 1000 lines[^]*^## Files over 1000 lines\n\n.*\n\n- src\/b\.ts · 1200 lines\n\n/m);
+  await createStageDeps(ctx, withLimit(loopOf([map, stage({ id: "t2", name: "Test write", kind: "skill", command: null, skillId: "skills/test-gap-writer" })]))).runStage(map, []);
+  assert.match(written("test/TEST-PLAN.md"), /Over 1000 lines: split before testing\.\n- src\/b\.ts \(1200 lines\)\n\n?$/);
+});
+
 test("a failed digest write is logged and the snapshot still passes", async () => {
   const graph = JSON.stringify({ schemaVersion: 1, nodes: [{ id: "file:a.py", kind: "file" }], edges: [] });
   const { fs, writes } = digestFs({ "system/loop-runs/r1/graph/graph-code.json": graph }, { failWrite: (p) => p.endsWith(".md") });

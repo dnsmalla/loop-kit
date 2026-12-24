@@ -1,7 +1,7 @@
 // A short Markdown digest of a code graph for the AI planner: the import cycles, the files over 500 lines, the most
 // depended-on files and the files in the input path. The planner reads it beside the plan (GRAPH.md), because a 29 MB
 // graph cannot go in a prompt.
-import { cycleGroups, fileLoc, graphShape, type GraphDoc } from "./codegraph.ts";
+import { cycleGroups, DEFAULT_MAX_FILE_LINES, fileLoc, graphShape, type GraphDoc } from "./codegraph.ts";
 import { pathInside } from "./input-path.ts";
 
 const MAX_LINES = 400;
@@ -10,8 +10,9 @@ const MAX_CYCLES = 20;
 const TOP_FILES = 30;
 
 /** The digest of a graph-kit document, limited to the files under `opts.scope` ("" = all). Pure. */
-export function graphDigest(doc: GraphDoc, opts: { scope: string; maxFiles?: number }): string {
-  const shape = graphShape(doc);
+export function graphDigest(doc: GraphDoc, opts: { scope: string; maxFiles?: number; limit?: number }): string {
+  const limit = opts.limit ?? DEFAULT_MAX_FILE_LINES;
+  const shape = graphShape(doc, limit);
   const kindOf = new Map<string | undefined, string | undefined>((doc.nodes ?? []).map((n) => [n.id, n.kind] as const));
   const filePath = (id: string | undefined): string | null => (id?.startsWith("file:") ? id.slice("file:".length) : null);
   const imports = (doc.edges ?? []).flatMap((e) => {
@@ -38,7 +39,7 @@ export function graphDigest(doc: GraphDoc, opts: { scope: string; maxFiles?: num
   for (const f of doc.files ?? []) if (f.path && typeof f.loc === "number") locOf.set(f.path, f.loc);
   for (const n of doc.nodes ?? []) { const p = filePath(n.id); const loc = fileLoc(n); if (p !== null && loc !== null) locOf.set(p, loc); }
   // The over-limit list and its counter leave out tests and generated files (codegraph's splittable rule).
-  const big = shape.over500Files.filter((f) => pathInside(opts.scope, f.path)).sort((a, b) => b.loc - a.loc || a.path.localeCompare(b.path));
+  const big = shape.overLimitFiles.filter((f) => pathInside(opts.scope, f.path)).sort((a, b) => b.loc - a.loc || a.path.localeCompare(b.path));
   const inCycles = new Set(cycles.flat()).size;
   const maxFanIn = [...importedBy.values()].reduce((a, b) => Math.max(a, b), 0);
   const locText = (p: string): string => (locOf.has(p) ? `${locOf.get(p)} lines` : "unknown lines");
@@ -46,17 +47,18 @@ export function graphDigest(doc: GraphDoc, opts: { scope: string; maxFiles?: num
   const lines = [
     "# Code graph digest", "",
     `Scope: ${opts.scope || "the whole repository"}`,
+    `File size limit: ${limit} lines (filesOver500Count counts the files over it)`,
     `- Files: ${shape.files} · Nodes: ${shape.nodes} · Edges: ${shape.edges}`,
     `- Import cycles: ${cycles.length}`,
     // The counter names are the ones a refactor's Expect line may cite, so they are spelled exactly.
-    `- Whole repository: filesOver500Count: ${shape.counted ? shape.over500 : "unknown"} · cycleCount: ${cycles.length} · filesInCycles: ${inCycles} · maxFanIn: ${maxFanIn}`, "",
+    `- Whole repository: filesOver500Count: ${shape.counted ? shape.overLimit : "unknown"} · cycleCount: ${cycles.length} · filesInCycles: ${inCycles} · maxFanIn: ${maxFanIn}`, "",
     "## Import cycles", "",
   ];
   if (cycles.length === 0) lines.push("None.");
   for (const [i, group] of cycles.slice(0, MAX_CYCLES).entries()) lines.push(`- cycle ${i + 1}: ${group.sort().join(", ")}`);
   if (cycles.length > MAX_CYCLES) lines.push(`- ${cycles.length - MAX_CYCLES} more cycle(s) not listed`);
-  lines.push("", "## Files over 500 lines", "", "Tests and generated files are left out.", "");
-  if (!shape.counted) lines.push("Unknown: the graph has no line counts for its files, so the files over 500 lines cannot be listed; run the Graph scan again.");
+  lines.push("", `## Files over ${limit} lines`, "", "Tests and generated files are left out.", "");
+  if (!shape.counted) lines.push(`Unknown: the graph has no line counts for its files, so the files over ${limit} lines cannot be listed; run the Graph scan again.`);
   else {
     if (big.length === 0) lines.push("None.");
     for (const f of big.slice(0, maxFiles)) lines.push(`- ${f.path} · ${f.loc} lines`);

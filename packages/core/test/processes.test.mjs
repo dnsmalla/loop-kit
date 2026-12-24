@@ -46,6 +46,20 @@ test("a loop.json from before process ids decodes with them, and keeps them on a
   assert.equal(decodeStage({ name: "u", kind: "futureKind" }).process, undefined);
 });
 
+test("maxFileLines: 500 by default, a whole number clamped to 200..5000, written only when it differs, and kept on a round trip", () => {
+  const load = (value) => decodeProjectStore({ schemaVersion: 2, loops: [{ name: "L", defaultKey: "x", config: { stages: [], ...(value === undefined ? {} : { maxFileLines: value }) } }] });
+  const limitOf = (value) => load(value).loops[0].config.maxFileLines;
+  assert.equal(limitOf(undefined), 500);
+  assert.equal(limitOf("1000"), 500);
+  assert.equal(limitOf(NaN), 500);
+  assert.equal(limitOf(100), 200);
+  assert.equal(limitOf(9000), 5000);
+  assert.equal(limitOf(1000.4), 1000);
+  assert.equal(JSON.parse(encodeProjectStore(load(1000))).loops[0].config.maxFileLines, 1000);
+  assert.equal(JSON.parse(encodeProjectStore(load(500))).loops[0].config.maxFileLines, undefined);
+  assert.equal(decodeProjectStore(JSON.parse(encodeProjectStore(load(1000)))).loops[0].config.maxFileLines, 1000);
+});
+
 /** The steps' answers a loop gives, for a built-in loop and for the same loop made from its template. */
 function answers(loop) {
   const wt = { alwaysUseWorktree: true };

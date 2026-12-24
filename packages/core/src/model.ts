@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_FILE_LINES } from "./codegraph.ts";
 import { normalizeInputPath } from "./input-path.ts";
 import { isRecord } from "./kit/decode.ts";
 import { decodeProcessId, processOf, type ProcessId } from "./processes.ts";
@@ -93,6 +94,8 @@ export interface LoopEngineConfig {
   issueTarget?: string;
   /** Seconds to hold between one stage finishing and the next starting, so files, git and the core settle. 0 = none. */
   stageDelaySeconds: number;
+  /** A file over this many lines is split by a refactor first. Whole number, 200..5000; default 500. */
+  maxFileLines: number;
   refactorBatchesPerRun: number | null;
   /** A per-run USD ceiling; null = no ceiling. Factory loops set 10. */
   maxCostUsd: number | null;
@@ -170,6 +173,8 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 const bool = (v: unknown, d: boolean): boolean => (typeof v === "boolean" ? v : d);
 /** Whole seconds, 0..60; missing or non-numeric falls back to the 2 s default. */
 const stageDelay = (v: unknown): number => { const n = num(v); return n === null ? 2 : Math.min(60, Math.max(0, Math.round(n))); };
+/** Whole lines, 200..5000; missing or non-numeric falls back to the 500-line default. */
+const fileLineLimit = (v: unknown): number => { const n = num(v); return n === null ? DEFAULT_MAX_FILE_LINES : Math.min(5000, Math.max(200, Math.round(n))); };
 const strArray = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 /** A stored input path that normalizes; anything else (missing, invalid) is the whole repository. */
 const inputPathOf = (v: unknown): string => { const r = typeof v === "string" ? normalizeInputPath(v) : null; return r && "path" in r ? r.path : ""; };
@@ -242,6 +247,7 @@ export function decodeConfig(v: unknown): LoopEngineConfig {
     issuePreview: bool(o.issuePreview, false),
     issueTarget: str(o.issueTarget) ?? undefined,
     stageDelaySeconds: stageDelay(o.stageDelaySeconds),
+    maxFileLines: fileLineLimit(o.maxFileLines),
     refactorBatchesPerRun: num(o.refactorBatchesPerRun),
     maxCostUsd: num(o.maxCostUsd),
     ...(o.reviewMode === "human" ? { reviewMode: "human" as const } : {}),
@@ -346,6 +352,7 @@ function encodeConfig(c: LoopEngineConfig): Record<string, unknown> {
     ...(c.issuePreview ? { issuePreview: true } : {}),
     ...(c.issueTarget ? { issueTarget: c.issueTarget } : {}),
     ...(c.stageDelaySeconds !== 2 ? { stageDelaySeconds: c.stageDelaySeconds } : {}),
+    ...(c.maxFileLines !== DEFAULT_MAX_FILE_LINES ? { maxFileLines: c.maxFileLines } : {}),
     ...(c.repairModel !== null ? { repairModel: c.repairModel } : {}),
     ...(c.refactorBatchesPerRun !== null ? { refactorBatchesPerRun: c.refactorBatchesPerRun } : {}),
     ...(c.maxCostUsd !== null ? { maxCostUsd: c.maxCostUsd } : {}),

@@ -98,6 +98,11 @@ test("files over 500 lines are listed longest first within the scope, and None w
   assert.match(over, /^- src\/b\.py · 1382 lines\n- src\/a\.py · 700 lines$/m);
   assert.doesNotMatch(over, /other|src\/c\.py/);
   assert.match(graphDigest(docLoc([["a.py", 20]]), { scope: "" }), /## Files over 500 lines\n\nTests and generated files are left out\.\n\nNone\./);
+  const limited = graphDigest(docLoc([["a.py", 700], ["b.py", 1200]]), { scope: "", limit: 1000 });
+  assert.match(limited, /^Scope: the whole repository\nFile size limit: 1000 lines \(filesOver500Count counts the files over it\)$/m);
+  assert.match(limited, /## Files over 1000 lines\n\nTests and generated files are left out\.\n\n- b\.py · 1200 lines\n/);
+  assert.doesNotMatch(limited, /^- a\.py · 700 lines$/m);
+  assert.match(graphDigest(docLoc([["a.py", 700]]), { scope: "" }), /^File size limit: 500 lines /m);
 });
 
 test("a graph with no line counts says the files over 500 lines are unknown, not none", () => {

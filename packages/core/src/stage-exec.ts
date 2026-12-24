@@ -746,8 +746,8 @@ async function runTestMap(ctx: StageExecContext, s: LoopStage, prefix: string, p
   // Test loop's other steps, so it only computes the candidate list. Mid-run (Test Map Check) nothing is moved to the
   // finished file, or the step in flight would leave the plan the driver reads.
   const plan = hasProcess(target, "test.write")
-    ? await writeTestPlan(ctx.fs, prefix, map, structure, procOf(s) !== "test.map-check")
-    : mergeTestPlan(null, map, structure).info;
+    ? await writeTestPlan(ctx.fs, prefix, map, structure, procOf(s) !== "test.map-check", target.config.maxFileLines)
+    : mergeTestPlan(null, map, structure, null, true, target.config.maxFileLines).info;
   const writes = await writeTestMap(ctx.fs, prefix, map, plan);
   return { ok: true, output: [`${map.entries.length} function(s) · ${map.untestedFunctions} untested · ${map.testedFunctions} tested`, ...map.notes, `wrote ${writes.md} and ${writes.json}`].join("\n") };
 }
@@ -766,7 +766,7 @@ const runGraphOut = (runId: string | null): string | null => (runId !== null ? `
 const graphPathFor = (runId: string | null): string => `${runGraphOut(runId) ?? "system/graph"}/graph-code.json`;
 
 /** Writes GRAPH.md and RULES.md beside the plan, where the planner reads them. A failed write is logged, never a failed stage. */
-async function writeRefactorDigests(ctx: StageExecContext, prefix: string, scope: string, graph: GraphDoc): Promise<void> {
+async function writeRefactorDigests(ctx: StageExecContext, prefix: string, scope: string, graph: GraphDoc, limit: number): Promise<void> {
   const dir = prefix ? `${prefix}/llm-doc/loop/refactor` : "llm-doc/loop/refactor";
   const write = async (name: string, make: () => Promise<string>) => {
     try {
@@ -777,7 +777,7 @@ async function writeRefactorDigests(ctx: StageExecContext, prefix: string, scope
       ctx.log(`${name} not written: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
-  await write("GRAPH.md", async () => graphDigest(graph, { scope }));
+  await write("GRAPH.md", async () => graphDigest(graph, { scope, limit }));
   await write("RULES.md", async () => {
     const quoted: { name: string; text: string }[] = [];
     for (const name of ["CLAUDE.md", "AGENTS.md", ".cursorrules", "CONTRIBUTING.md"]) {
@@ -799,8 +799,8 @@ async function runGraph(ctx: StageExecContext, s: LoopStage, prefix: string, tar
   const before = out ? `${out}/before.json` : `${prefix ? `${prefix}/` : ""}system/loop/refactor/graph/before.json`;
   const r = await runCodeGraph(ctx.fs, s.graphOp, graphPath, before, async () => {
     await ctx.host("graph_generate", { mode: "code", target: prefix || undefined, ...(out ? { out } : {}), runId: ctx.runId ?? undefined });
-  });
-  if (r.passed && r.graph) await writeRefactorDigests(ctx, prefix, target.inputPath ?? "", r.graph);
+  }, target.config.maxFileLines);
+  if (r.passed && r.graph) await writeRefactorDigests(ctx, prefix, target.inputPath ?? "", r.graph, target.config.maxFileLines);
   return { ok: r.passed, output: r.output };
 }
 

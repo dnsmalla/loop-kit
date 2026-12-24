@@ -49,6 +49,17 @@ test("a file over 500 lines goes to Refactor first and is not a step", () => {
   assert.deepEqual(info.refactorFirst, [{ path: "a/big.py", loc: 900 }]);
 });
 
+test("the Refactor first list uses the loop's file size limit: at 1000 a 900-line file is a step and a 1,200-line file is listed", async () => {
+  const { plan, info } = mergeTestPlan(null, map([entry("a/mid.py", "f", { loc: 900 }), entry("a/big.py", "f", { loc: 1200 })]), structure, null, true, 1000);
+  assert.deepEqual(heads(plan), ["T1 a/mid.py todo"]);
+  assert.match(plan, /## Refactor first\n\nOver 1000 lines: split before testing\.\n- a\/big\.py \(1200 lines\)/);
+  assert.deepEqual(info.refactorFirst, [{ path: "a/big.py", loc: 1200 }]);
+  const files = {};
+  const fs = { async read(p) { if (!(p in files)) throw new Error("missing"); return { status: "ok", text: files[p] }; }, async write(p, t) { files[p] = t; }, async create() {} };
+  await writeTestPlan(fs, "repo", map([entry("a/big.py", "f", { loc: 1200 })]), structure, true, 1000);
+  assert.match(files["repo/llm-doc/loop/test/TEST-PLAN.md"], /Over 1000 lines: split before testing\./);
+});
+
 test("a file-walk entry (function *) has no Functions line", () => {
   assert.doesNotMatch(mergeTestPlan(null, map([entry("a/x.py", "*")]), structure).plan, /Functions/);
 });

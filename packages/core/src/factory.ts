@@ -3,6 +3,7 @@
 // imports only types from the shell and explorer modules.
 import type { FsApi } from "./types/fs.ts";
 import { clonePathsFor, linkedFolderOf, repoKeyOf, type RepoConfig } from "./kit/repo.ts";
+import { DEFAULT_MAX_FILE_LINES } from "./codegraph.ts";
 import { DETECTED_STRUCTURE, DETECTED_TEST } from "./environment.ts";
 import { clampIterations, type LoopDefinition, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { hasProcess, procOf, type StageIdent } from "./processes.ts";
@@ -84,7 +85,7 @@ export const FACTORY_TEMPLATE: LoopTemplate = {
     ],
     maxIterations: 3, consecutiveFailureStop: 2, wallClockBudgetSeconds: 7200, pauseTimeoutSeconds: 1800,
     maxRepairsPerStage: 3, repairModel: null, protectedPathPolicy: "revert", writeSummaryNote: false,
-    extraProtectedGlobs: [], useWorktreesForConcurrentRuns: false, alwaysUseWorktree: true, openMergeRequest: true, stageDelaySeconds: 2,
+    extraProtectedGlobs: [], useWorktreesForConcurrentRuns: false, alwaysUseWorktree: true, openMergeRequest: true, stageDelaySeconds: 2, maxFileLines: DEFAULT_MAX_FILE_LINES,
     refactorBatchesPerRun: null, maxCostUsd: 10,
   },
 };

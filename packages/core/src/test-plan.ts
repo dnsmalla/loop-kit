@@ -1,7 +1,7 @@
 // The Test loop's step plan: one `### T<n> <path> (status: …)` step per untested SOURCE FILE, written by code from the test
 // map, so a whole-repository run is divided at plan time and executed one step at a time (test-steps.ts). The agent only
 // marks its own step done or skipped; statuses, IDs and the agent's reason lines survive every regeneration.
-import { BIG_FILE_LOC } from "./codegraph.ts";
+import { DEFAULT_MAX_FILE_LINES } from "./codegraph.ts";
 import { SKIP, ensureDir, type TestMap, type TestMapFs, type TestPlanInfo, type TestStructure } from "./testmap.ts";
 import { TEST_PLAN_PATH, isTestFileName, isTestPath } from "./protected.ts";
 
@@ -81,7 +81,7 @@ function areaIndex(paths: Iterable<string>): (path: string) => string {
 }
 
 /** Merges the map into the previous plan (and finished-steps file); see the module header for the rules. */
-export function mergeTestPlan(previousText: string | null, map: TestMap, structure: TestStructure, doneText: string | null = null, moveFinished = true): TestPlanText {
+export function mergeTestPlan(previousText: string | null, map: TestMap, structure: TestStructure, doneText: string | null = null, moveFinished = true, limit = DEFAULT_MAX_FILE_LINES): TestPlanText {
   const prev = parse(previousText);
   const finished = parse(doneText);
   const known = new Map<string, Step>();
@@ -121,7 +121,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   const fresh: Step[] = [];
   for (const [path, f] of files) {
     if (f.tested || known.has(path) || !eligible(path)) continue;
-    if (f.loc > BIG_FILE_LOC) { refactorFirst.push({ path, loc: f.loc }); continue; }
+    if (f.loc > limit) { refactorFirst.push({ path, loc: f.loc }); continue; }
     fresh.push({ id: 0, path, status: "todo", body: bodyOf(path) });
   }
   const todoAll = [...keep.filter((s) => s.status === "todo"), ...fresh];
@@ -141,7 +141,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   const render = (s: Step) => [`### T${s.id} ${s.path} (status: ${s.status})`, ...s.body, ""];
   const count = (st: StepStatus) => [...ended, ...finished.steps].filter((s) => s.status === st).length;
   const areas = new Set(todoAll.map((s) => areaOf(s.path))).size;
-  const tail = refactorFirst.length ? ["## Refactor first", "", `Over ${BIG_FILE_LOC} lines: split before testing.`, ...refactorFirst.slice(0, 40).map((r) => `- ${r.path} (${r.loc} lines)`), ""] : [];
+  const tail = refactorFirst.length ? ["## Refactor first", "", `Over ${limit} lines: split before testing.`, ...refactorFirst.slice(0, 40).map((r) => `- ${r.path} (${r.loc} lines)`), ""] : [];
   const build = (listed: Step[], finishedHere: Step[]) => [
     "# Test plan", "", "| counter | value |", "|---|---|", `| todo | ${todoAll.length} |`, `| done | ${count("done")} |`, `| skipped | ${count("skipped")} |`,
     `| blocked | ${count("blocked")} |`, `| areas | ${areas} |`, ...(map.testFiles === undefined ? [] : [`| testFiles | ${map.testFiles} |`]), `| nextId | ${nextId} |`, "",
@@ -179,9 +179,9 @@ async function readText(fs: TestMapFs, path: string): Promise<string | null> {
 }
 
 /** Reads the previous plan, merges the map into it and writes TEST-PLAN.md (and TEST-PLAN-DONE.md when it holds steps). */
-export async function writeTestPlan(fs: TestMapFs, repoPrefix: string, map: TestMap, structure: TestStructure, moveFinished = true): Promise<TestPlanInfo> {
+export async function writeTestPlan(fs: TestMapFs, repoPrefix: string, map: TestMap, structure: TestStructure, moveFinished = true, limit = DEFAULT_MAX_FILE_LINES): Promise<TestPlanInfo> {
   const at = (p: string) => (repoPrefix ? `${repoPrefix}/${p}` : p);
-  const merged = mergeTestPlan(await readText(fs, at(TEST_PLAN_PATH)), map, structure, await readText(fs, at(TEST_PLAN_DONE_PATH)), moveFinished);
+  const merged = mergeTestPlan(await readText(fs, at(TEST_PLAN_PATH)), map, structure, await readText(fs, at(TEST_PLAN_DONE_PATH)), moveFinished, limit);
   await ensureDir(fs, at(TEST_PLAN_PATH).split("/").slice(0, -1).join("/"));
   await fs.write(at(TEST_PLAN_PATH), merged.plan, { expected_hash: null, force: true });
   if (merged.done !== null) await fs.write(at(TEST_PLAN_DONE_PATH), merged.done, { expected_hash: null, force: true });

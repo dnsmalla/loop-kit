@@ -226,6 +226,21 @@ test("a file node's line count over 500 is counted, and a refactor that adds one
   assert.match(r.output, /files over 500 lines 0 → 1/);
 });
 
+test("the file size limit is per loop: at 1000 a new 700-line file passes and a new 1,200-line file fails; at 500 the 700-line file fails", async () => {
+  const files = { [G]: locKit([["a.py", 100]]) };
+  const fs = mem(files);
+  assert.match((await runCodeGraph(fs, "snapshot", G, B, undefined, 1000)).output, /0 over 1000 lines/);
+  files[G] = locKit([["a.py", 100], ["b.py", 700]]);
+  assert.equal((await runCodeGraph(fs, "verify", G, B, undefined, 1000)).passed, true);
+  const at500 = await runCodeGraph(fs, "verify", G, B, undefined, 500);
+  assert.equal(at500.passed, false);
+  assert.match(at500.output, /new file\(s\) over 500 lines: b\.py \(700\)/);
+  files[G] = locKit([["a.py", 100], ["b.py", 1200]]);
+  const at1000 = await runCodeGraph(fs, "verify", G, B, undefined, 1000);
+  assert.equal(at1000.passed, false);
+  assert.match(at1000.output, /new file\(s\) over 1000 lines: b\.py \(1200\)/);
+});
+
 test("a split that brings a file under 500 lines passes and says so", async () => {
   const files = { [G]: locKit([["a.py", 1382], ["b.py", 20]]) };
   const fs = mem(files);
