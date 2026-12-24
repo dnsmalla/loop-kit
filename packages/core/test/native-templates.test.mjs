@@ -177,6 +177,14 @@ test("only built-in loops get the Set up step; a custom loop is left alone", () 
   assert.equal(again.store.loops.find((l) => l.id === custom.id).config.stages.length, custom.config.stages.length);
 });
 
+test("a default loop added back takes the project's file size limit, not the built-in 500", () => {
+  const store = t.initialProjectStore("npm test");
+  for (const l of store.loops) l.config.maxFileLines = 1000;
+  const { store: next, added } = t.ensureDefaultLoops({ ...store, loops: store.loops.filter((l) => l.defaultKey !== "test" && l.defaultKey !== "factory") }, "npm test");
+  assert.equal(added.length, 2);
+  assert.deepEqual([...new Set(next.loops.map((l) => l.config.maxFileLines))], [1000]);
+});
+
 // A user recipe is stored raw and never passes through the loop decoder, so applying it is the only place an id a newer
 // build wrote gets checked; the copy must carry what the step is, not the unknown id.
 test("a saved recipe with a process id this build does not know is applied with the derived process", () => {

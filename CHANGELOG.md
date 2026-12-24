@@ -11,7 +11,8 @@
 - Core: an AI repair in a Refactoring loop is told to keep public names, signatures and return types, and to follow the
   project's rules. A repair of an import cycle once changed what a public method returns.
 - Core: a loop has its own file size limit (`maxFileLines`, default 500, 200 to 5000). The graph check, `GRAPH.md`,
-  `RULES.md`, the planner's prompt and the Test loop's step plan all use it.
+  `RULES.md`, the planner's prompt and the Test loop's step plan all use it. A default loop added back on load takes the
+  value the project already uses.
 - Core: Refactor Conform and the step review of a refactor batch get a list of the public names and Python signatures the
   batch took from the callers of a file. A plan can no longer allow such a change by describing it; only a rule or the
   loop's goal can.

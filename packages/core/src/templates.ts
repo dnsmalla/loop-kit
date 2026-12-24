@@ -255,6 +255,9 @@ export function ensureDefaultLoops(store: LoopProjectStore, testCommand: string 
     loops.push(factoryLoop(testCommand, defaults, setup));
     added.push(FACTORY_TEMPLATE.name);
   }
+  // The file size limit is one value for the project, so a loop added here takes the one already in use.
+  const limit = store.loops[0]?.config.maxFileLines;
+  if (limit !== undefined) for (const l of loops.slice(store.loops.length)) l.config.maxFileLines = limit;
   // An unedited built-in stage that is behind the registry takes the registry prompt; an edited one is left alone.
   const upgraded: string[] = [];
   const current = loops.map((loop) => {
