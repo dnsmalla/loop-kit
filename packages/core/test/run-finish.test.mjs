@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildRunEntryAndRecord, finishLoopRun } from "../src/run-finish.ts";
+import { buildRunEntryAndRecord, changedSinceBase, finishLoopRun } from "../src/run-finish.ts";
 import { factoryLoop, initialProjectStore } from "../src/templates.ts";
 
 const store = initialProjectStore("npm test");
@@ -123,6 +123,45 @@ test("leftover files hold even in auto review", async () => {
   const r = await finishLoopRun(deps, finishInput({ leftoverFiles: 2 }));
   assert.equal(deps.saved.r.awaiting.reason, "leftoverFiles");
   assert.ok(r.manualShip);
+});
+
+test("the run facts carry the changed files, the branch and the ship line of a worktree run", async () => {
+  const { deps } = harness({ shipLine: "Draft MR: https://x/mr/2" });
+  const r = await finishLoopRun(deps, finishInput());
+  assert.deepEqual(r.facts, { changedFiles: ["a.ts"], branch: "loop/x", shipLine: "Draft MR: https://x/mr/2" });
+});
+
+test("a run that changed nothing and kept its branch reports the branch with no changes", async () => {
+  const { deps } = harness({ diff: { text: "", truncated: false, patchId: "", files: [], additions: 0, deletions: 0 }, removed: false });
+  const r = await finishLoopRun(deps, finishInput());
+  assert.deepEqual(r.facts, { changedFiles: [], branch: "loop/x", shipLine: "" });
+});
+
+test("a discarded run whose branch was removed names no branch, so it is not read as this run's branch", async () => {
+  const { deps } = harness({ diff: { text: "", truncated: false, patchId: "", files: [], additions: 0, deletions: 0 }, removed: true });
+  const r = await finishLoopRun(deps, finishInput());
+  assert.deepEqual(r.facts, { changedFiles: [], branch: null, shipLine: "" });
+});
+
+test("a worktree run whose diff cannot be read has unknown files, and still names its branch", async () => {
+  const { deps } = harness({ diff: null });
+  const r = await finishLoopRun(deps, finishInput());
+  assert.deepEqual(r.facts, { changedFiles: null, branch: "loop/x", shipLine: "" });
+});
+
+test("a run in the project folder has no known files and no branch: the folder is the user's own work too", async () => {
+  const { calls, deps } = harness();
+  const r = await finishLoopRun(deps, finishInput({ activeRun: null }));
+  assert.deepEqual(r.facts, { changedFiles: null, branch: null, shipLine: "" });
+  assert.equal(calls.some((c) => c === "host:loop_changed_paths"), false, "the folder's dirty files are not read for the facts");
+});
+
+test("a Factory run's changed files are asked since its base and passed on; an unreadable answer is null", async () => {
+  const asked = [];
+  const host = async (command, args) => { asked.push([command, args]); return ["src/a.ts", ".factory/PLAN.md"]; };
+  assert.deepEqual(await changedSinceBase(host, "r9"), ["src/a.ts", ".factory/PLAN.md"]);
+  assert.deepEqual(asked, [["loop_changed_paths", { runId: "r9", sinceBase: true }]]);
+  assert.equal(await changedSinceBase(async () => { throw new Error("no git"); }, "r9"), null);
 });
 
 test("no changes discards: record then removeIfEmpty, no ship, no panel", async () => {

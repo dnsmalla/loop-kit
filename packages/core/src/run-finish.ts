@@ -98,10 +98,22 @@ export interface FinishInput {
   gitRoot: () => string;
 }
 
+/** What a finished run produced, for the step result a later step or the goal check reads. Only what is known: a run in
+ * the project folder has no `branch` and no `changedFiles` (its folder is shared with the user's own work, so nothing it
+ * reads there is this run's); a run that was discarded and its branch removed has no `branch`. `changedFiles` is the
+ * branch's difference from its base; null when that could not be read. */
+export interface LoopRunFacts { changedFiles: string[] | null; branch: string | null; shipLine: string }
+
+/** The files a Factory run changed in total: what it committed and what it left uncommitted, without the loop's own
+ * files. Null when the read fails. */
+export async function changedSinceBase(host: (command: string, args: Record<string, unknown>) => Promise<string[]>, runId: string): Promise<string[] | null> {
+  return host("loop_changed_paths", { runId, sinceBase: true }).catch(() => null);
+}
+
 /** `stepReviewNote`: the step-review warning the MR must carry (empty when every step review approved). */
 export interface ManualShip { item: WorkItem; entry: LoopRunIndexEntry; diff: WorktreeDiff | null; reviewedPatchId: string | null; mergedMr: string | null; stepReviewNote: string }
 /** `awaitingReview`: the run was held for a person (the record and the listeners both say awaiting_review). */
-export interface FinishResult { manualShip: ManualShip | null; awaitingReview: boolean; /** The run record's statusSummary, so listeners see the same text the record has. */ statusSummary: string }
+export interface FinishResult { manualShip: ManualShip | null; awaitingReview: boolean; /** The run record's statusSummary, so listeners see the same text the record has. */ statusSummary: string; facts: LoopRunFacts }
 
 /**
  * The end of one run, in this order: ONE diff read (ShipPanel gets it as a prop; two parallel reads race on the worktree's
@@ -117,6 +129,8 @@ export async function finishLoopRun(d: FinishDeps, i: FinishInput): Promise<Fini
     ? await d.host<unknown>("loop_worktree_diff", { runId: activeRun.runId }).then(decodeWorktreeDiff).catch(() => null)
     : null;
   const diffSummary = worktreeDiff ? { files: worktreeDiff.files, truncated: worktreeDiff.truncated, patchId: worktreeDiff.patchId || null, additions: worktreeDiff.additions, deletions: worktreeDiff.deletions } : null;
+  const changedFiles = activeRun ? worktreeDiff?.files ?? null : null;
+  const factsOf = (shipLine: string, branch: string | null): LoopRunFacts => ({ changedFiles, branch, shipLine });
   // One end-of-run rule for every loop but the Factory (which has its own board): a passed run with changes opens its
   // draft MR, a passed run with none is removed, anything else keeps its branch. Nothing is removed on doubt.
   const end = activeRun && !isFactory
@@ -157,10 +171,12 @@ export async function finishLoopRun(d: FinishDeps, i: FinishInput): Promise<Fini
       void d.readRuns().then(d.setRuns).catch(() => undefined);
     }
     // Held for review, or the shipper was blocked (secret scan, CI/hook files, large diff, no repository set up): the Ship panel is the manual path.
-    return { manualShip: done.panel ? manualShip(item) : null, awaitingReview: end === "hold", statusSummary: entry.statusSummary };
+    // A discarded run whose branch was removed has nothing to name: its branch is gone, and it changed no files.
+    const removed = end === "discard" && done.removed;
+    return { manualShip: done.panel ? manualShip(item) : null, awaitingReview: end === "hold", statusSummary: entry.statusSummary, facts: factsOf(done.line ?? "", removed ? null : activeRun.branch) };
   }
   if (await saveRecord()) afterRecord();
   // A Factory run started here offers Ship for its work item.
-  if (activeRun && i.start && isFactory && outcome.passed && !outcome.cancelled && loop.config.openMergeRequest) return { manualShip: manualShip(i.start.item), awaitingReview: false, statusSummary: entry.statusSummary };
-  return { manualShip: null, awaitingReview: false, statusSummary: entry.statusSummary };
+  if (activeRun && i.start && isFactory && outcome.passed && !outcome.cancelled && loop.config.openMergeRequest) return { manualShip: manualShip(i.start.item), awaitingReview: false, statusSummary: entry.statusSummary, facts: factsOf("", activeRun?.branch ?? null) };
+  return { manualShip: null, awaitingReview: false, statusSummary: entry.statusSummary, facts: factsOf("", activeRun?.branch ?? null) };
 }

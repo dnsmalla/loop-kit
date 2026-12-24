@@ -20,7 +20,7 @@ import { hasEnabledProcess, hasProcess } from "./processes.ts";
 import { faultPathsFromOutput, reopenFault } from "./regression.ts";
 import { isOneItemRun } from "./run-command.ts";
 import { copyStateBackIfMissed } from "./run-end.ts";
-import { finishLoopRun, type ManualShip } from "./run-finish.ts";
+import { finishLoopRun, type LoopRunFacts, type ManualShip } from "./run-finish.ts";
 import { prepareLoopRun } from "./run-start.ts";
 import { missingSkillsRefusal } from "./required-skills.ts";
 import { runStatusCode, type LoopRunOutcome, type ProgressEvent as RunProgressEvent, type RunnerDeps } from "./runner.ts";
@@ -70,6 +70,8 @@ export interface LoopRunFinished {
   awaitingReview: boolean;
   /** The run record's statusSummary. */
   statusSummary: string;
+  /** What the run produced: changed files, branch and ship line, for the step result a Controller run reads. */
+  facts: LoopRunFacts;
 }
 
 /** The host-only pieces a loop run needs on top of the run manager's own deps. */
@@ -389,7 +391,7 @@ async function runPrepared(d: LoopRunDeps, host: LoopRunHost, c: LoopRunContext,
     // Held for review, or the shipper was blocked: the run's record carries it, and the Ship panel on the Loop page is the manual path.
     const ship = finished.manualShip;
     if (ship) c.log("Waiting for review: open this run on the Loop page to review its diff and ship it.");
-    c.onFinished({ outcome: finalOutcome, manualShip: ship && activeRun ? manualShipOf(ship, activeRun, target.name) : null, awaitingReview: finished.awaitingReview, statusSummary: finished.statusSummary });
+    c.onFinished({ outcome: finalOutcome, manualShip: ship && activeRun ? manualShipOf(ship, activeRun, target.name) : null, awaitingReview: finished.awaitingReview, statusSummary: finished.statusSummary, facts: finished.facts });
   } finally {
     clearInflight(store, runId);
     if (activeRun) await copyStateBackIfMissed({ syncStateBack: async () => { await d.host("loop_worktree_state_sync", { runId: activeRun.runId, direction: "out" }); } }, stateSavedBack);

@@ -2,6 +2,7 @@
 // kills nor orphans it. Each run works in its own worktree, and every run-scoped host call carries its run id. At most
 // `concurrency()` runs execute at once; the rest wait in a FIFO queue. No React and no runtime imports here: the real
 // host, core and project store are wired in by run-manager-host.ts, so node tests can load this module.
+import { changedSinceBase } from "./run-finish.ts";
 import { NO_CHANGE_STATUS } from "./no-change.ts";
 import type { FsApi } from "./types/fs.ts";
 import { persistEnsuredDefaults } from "./defaults-save.ts";
@@ -122,7 +123,7 @@ export interface RunManagerDeps {
    * posts the run summary. `steps`, `durationSeconds`, `costUsd` and `shipLine` (the autoShip log line,
    * "" when none) describe the run for that summary.
    */
-  onRunFinished?(info: { runId: string; itemKey: string; projectRoot: string; mode: RunMode; statusCode: string; statusSummary: string; item: RunItem; steps: { name: string; ok: boolean; attempts: number }[]; durationSeconds: number; costUsd: number | null; shipLine: string; stepReviews: StepReviewCounts | null; noChange?: boolean }): void;
+  onRunFinished?(info: { runId: string; itemKey: string; projectRoot: string; mode: RunMode; statusCode: string; statusSummary: string; item: RunItem; steps: { name: string; ok: boolean; attempts: number }[]; durationSeconds: number; costUsd: number | null; shipLine: string; stepReviews: StepReviewCounts | null; noChange?: boolean; /** The files the run changed; null when unknown. */ changedFiles?: string[] | null; branch?: string | null }): void;
 }
 
 /** The host's RunInfo (Phase A Task 4), camelCase on the wire. */
@@ -620,12 +621,15 @@ async function executeFactoryRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, 
       if (line) appendLog(run, line);
       shipLine = line;
     }
+    // The files this Factory run changed, for the step result a Controller run reads; null when the read fails.
+    const changedFiles = await changedSinceBase(d.host, run.live.runId);
     try {
       const o = finished.outcome;
       d.onRunFinished?.({
         runId: run.live.runId, itemKey: run.item.key, projectRoot: run.live.projectRoot, mode: run.live.mode, statusCode: runStatusCode(o), statusSummary: o.statusSummary,
         item: run.item, steps: summarizeSteps(o.stages), stepReviews: countStepReviews(o.stepReviews),
         durationSeconds: (d.now().getTime() - started.getTime()) / 1000, costUsd: o.costUsd ?? null, shipLine,
+        changedFiles, branch: finished.info.branch,
         // Either kind of "nothing to do" (Implement changed nothing, or Plan said no-change) reads the same on the issue.
         ...(o.noChange || o.planNoChange ? { noChange: true } : {}),
       });
@@ -723,7 +727,8 @@ async function executeLoopRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, req
       d.onRunFinished?.({
         runId: run.live.runId, itemKey: run.item.key, projectRoot: run.live.projectRoot, mode: run.live.mode, statusCode: runStatusCode({ ...o, awaitingReview: done.awaitingReview }), statusSummary: done.statusSummary,
         item: run.item, steps: summarizeSteps(o.stages), stepReviews: countStepReviews(o.stepReviews),
-        durationSeconds: (d.now().getTime() - loopStarted.getTime()) / 1000, costUsd: o.costUsd ?? null, shipLine: "",
+        durationSeconds: (d.now().getTime() - loopStarted.getTime()) / 1000, costUsd: o.costUsd ?? null, shipLine: done.facts.shipLine,
+        changedFiles: done.facts.changedFiles, branch: done.facts.branch,
       });
     } catch { /* a listener must never change the run's own outcome */ }
   }
