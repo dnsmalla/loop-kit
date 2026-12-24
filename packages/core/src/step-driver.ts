@@ -110,6 +110,10 @@ function stepStatus(r: StepRecipe, plan: string | null, id: string): string | nu
   return null;
 }
 
+/** The ids of the steps the plan marks done. */
+const doneSteps = (r: StepRecipe, plan: string): string[] =>
+  plan.split("\n").flatMap((line) => { const m = headerOf(r).exec(line); return m?.[2] === "done" ? [m[1]] : []; });
+
 /** The plan with step `id` marked blocked, and the reason as a line right under its header. */
 function markBlocked(r: StepRecipe, plan: string, id: string, reason: string, anyStatus = false): string {
   const header = headerOf(r);
@@ -312,10 +316,18 @@ export async function runSteps(r: StepRecipe, config: LoopEngineConfig, deps: Ru
     if (reviewOnly) opts.log(`${todo.id}: the review asked for changes; its tests pass, so the ${r.noun} is kept and the review stays open`);
     if (sub.passed || reviewOnly) {
       pending = null;
-      const status = stepStatus(r, await opts.readPlan(), todo.id);
+      const planAfter = await opts.readPlan();
+      const status = stepStatus(r, planAfter, todo.id);
       blockedStreak = 0;
       redBefore = false;
-      if (status === "done") { applied.push(todo.id); continue; }
+      if (status === "done") applied.push(todo.id);
+      // An independent step's run can do a later step's work (the owner's own task, say). The agent's marks were put
+      // back, so a new mark here is the map check's: the test is there, and the summary must not say nothing was done.
+      if (r.blockById && planAfter !== null && (await opts.checkpoint()) !== tree) {
+        const before = new Set(doneSteps(r, planText));
+        applied.push(...doneSteps(r, planAfter).filter((id) => id !== todo.id && !before.has(id)));
+      }
+      if (status === "done") continue;
       if (status === "skipped") { skipped.push(todo.id); continue; }
       // Independent steps: a run that passed without marking its step (an edited prompt, a forgetful agent) must not
       // stall every later run on the same step. It is written off as skipped and the run goes on.

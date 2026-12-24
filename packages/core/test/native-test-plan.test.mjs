@@ -354,8 +354,23 @@ test("another step finished by code after the apply skill keeps its mark", async
   const run = deps.runStage;
   // Test Map Check (the stage after Test here) sees that T1's new test also covers T3's file.
   deps.runStage = async (s) => { const r = await run(s); if (s.id === "custom" && st.current === "T1") st.plan = st.plan.replace("### T3 a/T3.py (status: todo)", "### T3 a/T3.py (status: done)"); return r; };
-  await runTestSteps(cfg({ maxPassesPerRun: 1 }), deps, opts);
+  const out = await runTestSteps(cfg({ maxPassesPerRun: 1 }), deps, opts);
   assert.match(st.plan, /### T3 a\/T3\.py \(status: done\)/);
+  assert.equal(out.statusSummary, "2 steps done (T1, T3); step limit (1) reached");
+});
+
+test("a step that was skipped but did a later step's work counts that step as done", async () => {
+  const { st, deps, opts } = fake(T("T1") + T("T2"));
+  const run = deps.runStage;
+  // Seen live: T1 had nothing to test, so the agent wrote the test the owner asked for (T2's) in T1's run.
+  deps.runStage = async (s) => {
+    const r = await run(s);
+    if (s.id === "write") st.plan = st.plan.replace(/### T1 a\/T1\.py \(status: \w+\)/, "### T1 a/T1.py (status: skipped)");
+    if (s.id === "custom") st.plan = st.plan.replace("### T2 a/T2.py (status: todo)", "### T2 a/T2.py (status: done)");
+    return r;
+  };
+  const out = await runTestSteps(cfg(), deps, opts);
+  assert.equal(out.statusSummary, "1 step done (T2); T1 skipped");
 });
 
 test("examples and setup scripts take no step, and a todo step for one is dropped", () => {
