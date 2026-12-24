@@ -3,14 +3,21 @@
 import { guardedAgentCall, type AgentWrites } from "@dnsmalla/loop-kit-core/agent-call";
 import { readOnlyCheck } from "./read-only.ts";
 import { agentRunSucceeded } from "@dnsmalla/loop-kit-core/agent-run";
-import { customTaskRunnable, customTaskMessage, CUSTOM_IMPLEMENT_MESSAGE, type CustomAutoTask } from "./custom.ts";
+import { customTaskMessage, type CustomAutoTask } from "./custom.ts";
 import type { Resolve } from "./usage.ts";
 import { decideRun, resolvePath } from "./usage.ts";
 
 export type CustomAgentReply = AgentWrites & { reply?: string; ran?: boolean; unresolvedSkills?: string[]; resultSubtype?: string };
 
+const AGENT_TIMEOUT_MS = 30 * 60 * 1000;
+// The client waits this much longer than the core's limit, so the core's own 504 (with the run's spend) arrives. Same
+// grace as the Loop's agent calls (loop-kit core stage-guard.ts AGENT_TRANSPORT_GRACE_MS, not exported to this package).
+const AGENT_TRANSPORT_GRACE_MS = 60_000;
+/** The file names one note lists before "and N more", so the note never crowds the reason out of the summary. */
+const NAMED_FILES = 5;
+
 export interface CustomRunDeps {
-  request<T>(path: string, init?: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal }): Promise<T>;
+  request<T>(path: string, init?: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal; timeoutMs?: number }): Promise<T>;
   /** Aborts the agent call (the page's Stop). Absent = not stoppable from outside. */
   signal?: AbortSignal;
   workRoot(): Promise<string>;
@@ -39,24 +46,40 @@ async function modelDecision(deps: CustomRunDeps): Promise<{ proceed: boolean; m
 }
 
 export async function runCustomTask(task: CustomAutoTask, deps: CustomRunDeps): Promise<CustomRunResult> {
-  if (!customTaskRunnable(task)) return { ok: false, reply: "", writes: [], error: CUSTOM_IMPLEMENT_MESSAGE };
   const decision = await modelDecision(deps);
   if (!decision.proceed) return { ok: false, reply: "", writes: [], error: decision.notice ?? "Auto Tasks are paused by model limits.", paused: true };
   const workRoot = await deps.workRoot();
   const snapshot = await deps.changedPaths();
+  const undone: string[] = [];
+  // Only a reply that came back carries the agent's own writes. After a throw (Stop, timeout, lost connection) the dirty
+  // paths are whatever changed during the run, which may be the user's own edits: those are never reverted.
+  let returned = false;
+  const revertReply = readOnlyCheck(async (paths, created) => { await deps.revert(paths, created); undone.push(...paths); });
   const g = await guardedAgentCall<CustomAgentReply>({
     before: snapshot === null ? null : new Set(snapshot),
-    call: () => deps.request<CustomAgentReply>("/kb/loop/agent-run", {
-      method: "POST",
-      body: { message: customTaskMessage(task), repoRoot: workRoot, model: decision.model, role: "autoTasks", timeoutMs: 30 * 60 * 1000 },
-      signal: deps.signal,
-    }),
+    call: async () => {
+      const reply = await deps.request<CustomAgentReply>("/kb/loop/agent-run", {
+        method: "POST",
+        // The core gives a read-only run no write tool; the revert below stays as the second safety net.
+        body: { message: customTaskMessage(task), repoRoot: workRoot, model: decision.model, role: "autoTasks", timeoutMs: AGENT_TIMEOUT_MS, readOnly: true },
+        timeoutMs: AGENT_TIMEOUT_MS + AGENT_TRANSPORT_GRACE_MS,
+        signal: deps.signal,
+      });
+      returned = true;
+      return reply;
+    },
     changedNow: deps.changedPaths,
-    check: readOnlyCheck(async (paths, created) => { await deps.revert(paths, created); }),
+    check: async (paths, before, created) => (returned ? revertReply(paths, before, created) : null),
   });
+  const undoneNote = undone.length ? `Undone, because a custom task may not change files: ${undone.join(", ")}` : undefined;
+  // Without a snapshot every dirty path is in `writes`, older edits included, so there is nothing true to say about them.
+  const leftNote = g.result === null && snapshot !== null && g.writes.length
+    ? `Files changed while it ran were left as they are (they may be your own edits): ${g.writes.slice(0, NAMED_FILES).join(", ")}${g.writes.length > NAMED_FILES ? ` and ${g.writes.length - NAMED_FILES} more` : ""}.`
+    : undefined;
+  const warning = [decision.warning, undoneNote, leftNote].filter(Boolean).join(" ") || undefined;
   if (g.result === null) {
     const error = `${g.error ?? "the agent run failed"}${g.violation ? `; ${g.violation}` : ""}`;
-    return { ok: false, reply: "", writes: g.violation === null ? [] : g.writes, error, warning: decision.warning };
+    return { ok: false, reply: "", writes: [], error, warning };
   }
   const r = g.result;
   const ok = agentRunSucceeded(r) && g.violation === null;
@@ -65,6 +88,6 @@ export async function runCustomTask(task: CustomAutoTask, deps: CustomRunDeps): 
     reply: r.reply ?? "",
     writes: g.violation === null ? [] : g.writes,
     error: g.violation ?? (ok ? undefined : (r.unresolvedSkills?.length ? `skill not found: ${r.unresolvedSkills.join(", ")}` : "the task did not complete")),
-    warning: decision.warning,
+    warning,
   };
 }

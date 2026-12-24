@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCustomTask, customTaskRunnable, customTaskStatus, loadCustomTasks, newCustomTaskId, saveCustomTasks, updateCustomTask, validateCustomTask } from "../src/custom.ts";
+import { createCustomTask, customTaskStatus, loadCustomTasks, newCustomTaskId, saveCustomTasks, updateCustomTask, validateCustomTask } from "../src/custom.ts";
 
 function storage() {
   const map = new Map();
@@ -8,25 +8,23 @@ function storage() {
 }
 const ROOT = "/p/one";
 
-test("custom task: draft validation and Review-only desktop runnable", () => {
-  assert.equal(validateCustomTask({ name: "", prompt: "x", mode: "review", cron: "" }), "Give the task a name.");
-  assert.equal(validateCustomTask({ name: "x", prompt: "", mode: "review", cron: "" }), "Write the prompt the task should run.");
-  assert.match(validateCustomTask({ name: "x", prompt: "p", mode: "review", cron: "0 * * *" }), /five-field/);
-  assert.equal(validateCustomTask({ name: "x", prompt: "p", mode: "review", cron: "0 * * * *" }), null);
-  assert.equal(customTaskRunnable({ mode: "review" }), true);
-  assert.equal(customTaskRunnable({ mode: "implement" }), false);
-  assert.match(customTaskStatus({ mode: "implement", cron: "", enabled: true }, true, new Date()), /Implement mode cannot run/);
+test("custom task: draft validation", () => {
+  assert.equal(validateCustomTask({ name: "", prompt: "x", cron: "" }), "Give the task a name.");
+  assert.equal(validateCustomTask({ name: "x", prompt: "", cron: "" }), "Write the prompt the task should run.");
+  assert.match(validateCustomTask({ name: "x", prompt: "p", cron: "0 * * *" }), /five-field/);
+  assert.equal(validateCustomTask({ name: "x", prompt: "p", cron: "0 * * * *" }), null);
+  assert.equal(validateCustomTask({ name: "x", prompt: "p", cron: "" }), null, "no mode to choose");
 });
 
 test("custom task: create, update, enable and per-project isolation", () => {
   const s = storage();
-  const one = createCustomTask(ROOT, { name: " Nightly ", prompt: " Check the build ", mode: "review", cron: "0 2 * * *" }, "custom-one", new Date("2026-11-05T00:00:00Z"));
+  const one = createCustomTask(ROOT, { name: " Nightly ", prompt: " Check the build ", cron: "0 2 * * *" }, "custom-one", new Date("2026-11-05T00:00:00Z"));
   assert.equal(one.name, "Nightly");
   assert.equal(one.prompt, "Check the build");
   saveCustomTasks([one], ROOT, s);
   assert.equal(loadCustomTasks(ROOT, s).length, 1);
   assert.equal(loadCustomTasks("/p/two", s).length, 0, "another project never sees it");
-  const two = createCustomTask("/p/two", { name: "Other", prompt: "p", mode: "review", cron: "" }, "custom-two", new Date("2026-11-05T00:00:00Z"));
+  const two = createCustomTask("/p/two", { name: "Other", prompt: "p", cron: "" }, "custom-two", new Date("2026-11-05T00:00:00Z"));
   saveCustomTasks([two], "/p/two", s);
   assert.equal(loadCustomTasks(ROOT, s).length, 1);
   assert.equal(loadCustomTasks("/p/two", s).length, 1);
@@ -42,7 +40,7 @@ test("custom task: corrupt storage fails closed", () => {
   const s = storage();
   s.setItem("llmide.customAutoTasks.v1", "{not json");
   assert.deepEqual(loadCustomTasks(ROOT, s), []);
-  s.setItem("llmide.customAutoTasks.v1", JSON.stringify([{ id: "x", name: "n", prompt: "p", projectRoot: ROOT, mode: "review", cron: "", enabled: true, createdAt: "x" }, null, { id: 1 }]));
+  s.setItem("llmide.customAutoTasks.v1", JSON.stringify([{ id: "x", name: "n", prompt: "p", projectRoot: ROOT, cron: "", enabled: true, createdAt: "x" }, null, { id: 1 }]));
   assert.equal(loadCustomTasks(ROOT, s).length, 1);
 });
 
@@ -54,9 +52,39 @@ test("custom task: ids are filesystem/ARIA-safe", () => {
 
 test("custom task: status branches are honest", () => {
   const at = new Date("2026-11-05T02:00:10");
-  const t = (over = {}) => ({ id: "x", projectRoot: ROOT, name: "x", prompt: "p", mode: "review", cron: "0 * * * *", enabled: true, createdAt: "x", ...over });
+  const t = (over = {}) => ({ id: "x", projectRoot: ROOT, name: "x", prompt: "p", cron: "0 * * * *", enabled: true, createdAt: "x", ...over });
   assert.match(customTaskStatus(t({ cron: "" }), true, at), /Manual only/);
   assert.match(customTaskStatus(t(), false, at), /paused/);
   assert.match(customTaskStatus(t({ enabled: false }), true, at), /disabled/);
   assert.match(customTaskStatus(t(), true, at), /Scheduled · next/);
+});
+
+test("custom task: a row saved in the removed Implement mode loads disabled, keeps its prompt, and stays enabled once enabled", () => {
+  const s = storage();
+  const raw = [
+    { id: "custom-old", projectRoot: ROOT, name: "Old", prompt: "Check the build", mode: "implement", cron: "0 2 * * *", enabled: true, createdAt: "x" },
+    { id: "custom-review", projectRoot: ROOT, name: "Review", prompt: "Look", mode: "review", cron: "", enabled: true, createdAt: "x" },
+  ];
+  s.setItem("llmide.customAutoTasks.v1", JSON.stringify(raw));
+  const loaded = loadCustomTasks(ROOT, s);
+  assert.deepEqual(loaded.map((t) => [t.id, t.enabled]), [["custom-old", false], ["custom-review", true]]);
+  assert.equal(loaded[0].prompt, "Check the build");
+  assert.equal(loaded[0].cron, "0 2 * * *");
+  assert.equal("mode" in loaded[0], false, "the removed field is not carried on the task");
+  saveCustomTasks(loaded.map((t) => (t.id === "custom-old" ? updateCustomTask(t, { enabled: true }) : t)), ROOT, s);
+  const reloaded = loadCustomTasks(ROOT, s);
+  assert.deepEqual(reloaded.map((t) => [t.id, t.name, t.prompt, t.cron, t.enabled]), [
+    ["custom-old", "Old", "Check the build", "0 2 * * *", true],
+    ["custom-review", "Review", "Look", "", true],
+  ]);
+  assert.deepEqual(JSON.parse(s.getItem("llmide.customAutoTasks.v1")).map((t) => t.mode), ["review", "review"], "saved rows are readable by the build before Implement was removed");
+});
+
+test("custom task: a saved row carries mode review for the older build, and the loaded task does not carry it", () => {
+  const s = storage();
+  saveCustomTasks([createCustomTask(ROOT, { name: "Check", prompt: "Look", cron: "" }, "custom-new")], ROOT, s);
+  const stored = JSON.parse(s.getItem("llmide.customAutoTasks.v1"));
+  assert.equal(stored[0].mode, "review");
+  const [loaded] = loadCustomTasks(ROOT, s);
+  assert.equal("mode" in loaded, false);
 });

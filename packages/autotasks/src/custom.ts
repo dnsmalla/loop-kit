@@ -1,17 +1,13 @@
-// Custom Auto Tasks: a user-created Review task, stored per project on this machine. The Mac model is
-// `CustomAutoTask`; the desktop keeps the same fields in localStorage and never invents an Implement runner
-// (there is no desktop worktree/branch host command yet). A custom task is a prompt plus an optional cron;
-// Review runs are reverted by the runner, exactly like the built-in read-only tasks.
+// Custom Auto Tasks: a user-created prompt plus an optional cron, stored per project on this machine. A custom task may
+// read the project and answer; it cannot change files, and any file a finished run changed is put back by the runner, exactly like
+// the built-in read-only tasks. (The Implement mode was removed: Implement Issues is the built-in task for that.)
 import { nextFireAfter, validateCron } from "./cron.ts";
-
-export type CustomTaskMode = "review" | "implement";
 
 export interface CustomAutoTask {
   id: string;
   projectRoot: string;
   name: string;
   prompt: string;
-  mode: CustomTaskMode;
   /** Five-field cron; "" means manual only. */
   cron: string;
   enabled: boolean;
@@ -21,6 +17,9 @@ export interface CustomAutoTask {
 const KEY = "llmide.customAutoTasks.v1";
 const MAX_NAME = 80;
 const MAX_PROMPT = 20_000;
+
+/** A row as stored. Rows saved before Implement mode was removed still carry its `mode`; it is read, never written. */
+interface StoredCustomTask extends CustomAutoTask { mode?: unknown }
 
 /** Stable id with a recognisable prefix; tests can pass an explicit id. */
 export function newCustomTaskId(seed = ""): string {
@@ -40,16 +39,24 @@ export function loadCustomTasks(projectRoot: string, storage: Storage | undefine
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((t): t is CustomAutoTask => Boolean(t && typeof t === "object"
-      && typeof (t as CustomAutoTask).id === "string"
-      && typeof (t as CustomAutoTask).name === "string"
-      && typeof (t as CustomAutoTask).prompt === "string"
-      && typeof (t as CustomAutoTask).projectRoot === "string"
-      && normaliseProjectRoot((t as CustomAutoTask).projectRoot) === root
-      && ((t as CustomAutoTask).mode === "review" || (t as CustomAutoTask).mode === "implement")
-      && typeof (t as CustomAutoTask).cron === "string"
-      && typeof (t as CustomAutoTask).enabled === "boolean"
-      && typeof (t as CustomAutoTask).createdAt === "string")).map((t) => ({ ...t, projectRoot: root }));
+    return parsed.filter((t): t is StoredCustomTask => Boolean(t && typeof t === "object"
+      && typeof (t as StoredCustomTask).id === "string"
+      && typeof (t as StoredCustomTask).name === "string"
+      && typeof (t as StoredCustomTask).prompt === "string"
+      && typeof (t as StoredCustomTask).projectRoot === "string"
+      && normaliseProjectRoot((t as StoredCustomTask).projectRoot) === root
+      && typeof (t as StoredCustomTask).cron === "string"
+      && typeof (t as StoredCustomTask).enabled === "boolean"
+      && typeof (t as StoredCustomTask).createdAt === "string")).map((t) => ({
+      id: t.id,
+      projectRoot: root,
+      name: t.name,
+      prompt: t.prompt,
+      cron: t.cron,
+      // A task saved in the removed Implement mode never ran: it comes back disabled, and is enabled again by the user.
+      enabled: t.mode === "implement" ? false : t.enabled,
+      createdAt: t.createdAt,
+    }));
   } catch { return []; }
 }
 
@@ -61,11 +68,13 @@ export function saveCustomTasks(tasks: readonly CustomAutoTask[], projectRoot: s
     const root = normaliseProjectRoot(projectRoot);
     if (root) roots.add(root);
     const others = Array.isArray(all) ? all.filter((t) => !roots.has(normaliseProjectRoot((t as CustomAutoTask)?.projectRoot ?? ""))) : [];
-    storage.setItem(KEY, JSON.stringify([...others, ...tasks]));
+    // Written as mode "review": a desktop build from before Implement was removed lists only rows whose mode is
+    // review or implement, and its next save would drop every other row.
+    storage.setItem(KEY, JSON.stringify([...others, ...tasks.map((t) => ({ ...t, mode: "review" }))]));
   } catch { /* session only */ }
 }
 
-export interface CustomTaskDraft { name: string; prompt: string; mode: CustomTaskMode; cron: string; enabled?: boolean }
+export interface CustomTaskDraft { name: string; prompt: string; cron: string; enabled?: boolean }
 
 /** Validate a UI draft. Returns a message, or null when the draft can be saved. */
 export function validateCustomTask(draft: CustomTaskDraft): string | null {
@@ -74,7 +83,6 @@ export function validateCustomTask(draft: CustomTaskDraft): string | null {
   if (name.length > MAX_NAME) return `The name must be ${MAX_NAME} characters or fewer.`;
   if (!draft.prompt.trim()) return "Write the prompt the task should run.";
   if (draft.prompt.length > MAX_PROMPT) return `The prompt must be ${MAX_PROMPT.toLocaleString()} characters or fewer.`;
-  if (draft.mode !== "review" && draft.mode !== "implement") return "Choose a valid mode.";
   if (draft.cron.trim() && !validateCron(draft.cron)) return "Use a valid five-field cron expression, or leave it empty for manual runs.";
   return null;
 }
@@ -87,7 +95,6 @@ export function createCustomTask(projectRoot: string, draft: CustomTaskDraft, id
     projectRoot: normaliseProjectRoot(projectRoot),
     name: draft.name.trim(),
     prompt: draft.prompt.trim(),
-    mode: draft.mode,
     cron: draft.cron.trim(),
     enabled: draft.enabled ?? true,
     createdAt: now.toISOString(),
@@ -102,21 +109,13 @@ export function updateCustomTask(task: CustomAutoTask, patch: Partial<CustomTask
   return next;
 }
 
-/** Whether the desktop may run a task. Implement needs the worktree/branch host command the desktop does not have. */
-export function customTaskRunnable(task: Pick<CustomAutoTask, "mode">): boolean {
-  return task.mode === "review";
-}
-
-export const CUSTOM_IMPLEMENT_MESSAGE = "Implement mode is not available in the desktop app yet (it needs an isolated worktree run). Save this task as Review instead.";
-
 /** The exact prompt sent for a custom task. Custom tasks have no folder settings yet, so the whole project is the scope. */
 export function customTaskMessage(task: Pick<CustomAutoTask, "prompt">): string {
   return task.prompt.trim();
 }
 
 /** One-line status for a custom task, matching the built-in wording where it overlaps. */
-export function customTaskStatus(task: Pick<CustomAutoTask, "mode" | "cron" | "enabled">, masterEnabled: boolean, _now: Date, nextFire?: Date | null): string {
-  if (!customTaskRunnable(task)) return "Not available yet — Implement mode cannot run in the desktop app";
+export function customTaskStatus(task: Pick<CustomAutoTask, "cron" | "enabled">, masterEnabled: boolean, _now: Date, nextFire?: Date | null): string {
   if (!task.cron) return "Manual only — runs when you press Run";
   if (!masterEnabled) return "Auto Tasks paused — master switch off";
   if (!task.enabled) return "Task disabled — won't run";
