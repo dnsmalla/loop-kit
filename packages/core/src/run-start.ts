@@ -173,7 +173,7 @@ export async function prepareLoopRun(d: StartDeps, i: StartInput): Promise<Start
   if (i.target.inputPath) {
     const repoRel = i.start ? i.start.repoRel : i.workRelative;
     const folder = repoRel ? `${repoRel}/${i.target.inputPath}` : i.target.inputPath;
-    if (!(await d.folderExists(folder))) return refuse(d, `The input path “${i.target.inputPath}” does not exist in this repository, so the run did not start.`, false);
+    if (!(await d.folderExists(folder))) return refuse(d, `The input path “${i.target.inputPath}” is not a folder in this repository, so the run did not start. To work on one file, choose the folder it is in and name the file in the loop's goal.`, false);
   }
   const approval = await approve(d, i);
   if ("notice" in approval) return refuse(d, approval.notice, false);

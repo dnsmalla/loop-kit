@@ -60,7 +60,7 @@ test("a loop with no enabled step (the empty Main Loop) is refused by startRefus
 test("a missing input folder refuses before any worktree call and releases the guard", async () => {
   const { deps, calls, state } = make({ folderExists: () => false });
   const r = await prepareLoopRun(deps, input({ target: { ...plain, inputPath: "tools" } }));
-  assert.deepEqual(r, { ok: false, notice: "The input path “tools” does not exist in this repository, so the run did not start." });
+  assert.deepEqual(r, { ok: false, notice: "The input path “tools” is not a folder in this repository, so the run did not start. To work on one file, choose the folder it is in and name the file in the loop's goal." });
   assert.deepEqual(hostCalls(calls), []);
   assert.equal(state.starting, false);
   assert.deepEqual(calls.slice(0, 1), ["folder:tools"], "checked before the approval dialog");
