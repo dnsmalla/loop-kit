@@ -74,6 +74,12 @@ export function appliedStatus(reply: string, plan: string): string | null {
   return head ? /\(status:\s*([^)]*?)\s*\)/.exec(head)?.[1] ?? "no status" : null;
 }
 
+/** The plan with the batch that Apply's reply names set to skipped, and `note` right under its header. */
+export function markSkipped(reply: string, plan: string, note: string): string {
+  const header = new RegExp(`^(###\\s+R${APPLIED.exec(reply)?.[1]}\\b.*\\(status:\\s*)[^)]*(\\).*)$`, "m");
+  return plan.replace(header, (_line, start: string, end: string) => `${start}skipped${end}\n- Note: ${note}`);
+}
+
 async function checkApply(input: SkillResultInput): Promise<string | null> {
   const m = APPLIED.exec(input.reply);
   if (!m) return "the reply has no 'Applied: R<n>' line";

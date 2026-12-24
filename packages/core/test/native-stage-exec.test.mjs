@@ -939,9 +939,10 @@ test("a skipped batch leaves nothing but its note in the plan, also when an earl
     let plan = before;
     let trees = 0;
     // The host puts the whole tree back, the plan included.
-    const { host, calls } = fakeHost({ loop_worktree_checkpoint: () => `tree${++trees}`, loop_worktree_restore: () => { plan = before; return null; } });
-    const fs = { ...planFs("x"), async read() { return { status: "ok", text: plan }; }, async write(_p, text) { plan = text; } };
     let round = 0;
+    const made = () => rounds.slice(0, round).flatMap((r) => r.created ?? []);
+    const { host, calls } = fakeHost({ loop_worktree_checkpoint: () => `tree${++trees}`, loop_worktree_restore: () => { plan = before; return null; }, loop_worktree_diff: () => ({ text: "", truncated: false, files: ["llm-doc/loop/refactor/REFACTOR.md", ...made()] }) });
+    const fs = { ...planFs("x"), async read() { return { status: "ok", text: plan }; }, async write(_p, text) { plan = text; } };
     const core = { async request() {
       const r = rounds[round++];
       plan = before.replace("(status: todo)\n", `(status: ${r.status})\n- Note: why\n`);
@@ -956,6 +957,13 @@ test("a skipped batch leaves nothing but its note in the plan, also when an earl
   assert.deepEqual(await run([{ status: "skipped", created: ["src/empty.py"] }]), { ok: true, plan: note, restored: ["tree1"] });
   assert.deepEqual(await run([{ status: "done", created: ["src/b.py"] }, { status: "skipped" }]), { ok: true, plan: note, restored: ["tree1"] });
   assert.deepEqual((await run([{ status: "done", created: ["src/b.py"] }])).restored, []);
+  // Called done with no code change since the batch began: skipped. With code from an earlier round it stays done.
+  const measured = await run([{ status: "done" }]);
+  assert.deepEqual(measured.restored, ["tree1"]);
+  assert.match(measured.plan, /^### R1 Split \(status: skipped\)\n- Note: set to skipped by the loop, because it changed no code\.\n- Note: why\n/);
+  const later = await run([{ status: "done", created: ["src/b.py"] }, { status: "done" }]);
+  assert.match(later.plan, /\(status: done\)\n- Note: why\n/);
+  assert.deepEqual(later.restored, []);
 });
 
 // Conform works on the batch's own diff: what changed since the tree taken before that batch's Apply first ran.

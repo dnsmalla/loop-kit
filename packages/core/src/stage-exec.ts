@@ -33,7 +33,7 @@ import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } 
 import { hasReviewFixes, reviewFixOrder, planWithReviewFixes, planWithoutReviewFixes, reviewTasks } from "./plan-review.ts";
 import { skillNotFoundText } from "./required-skills.ts";
 import { lostSince, noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
-import { appliedStatus, checkSkillResult, isCodePath, outsideBatch, planFiles } from "./step-contract.ts";
+import { appliedStatus, checkSkillResult, isCodePath, markSkipped, outsideBatch, planFiles } from "./step-contract.ts";
 import { AGENT_TRANSPORT_GRACE_MS, changedPathsNow, dirtyBefore, guardProtected, haltOn, normaliseRel, runChangesNow, stopReason, wroteReport } from "./stage-guard.ts";
 import { buildTestMap, cdArg, detectTestStructure, ledgerDiff, parseTestResults, readLedger, writeLedger, writeTestMap, writeTestStructure, type TestStructure } from "./testmap.ts";
 import { reviewModeOf, STEP_REVIEWS_FILE } from "./review.ts";
@@ -517,6 +517,8 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   // The stage keeps its own agent verdict; the skip is only reported in its output (and the run log).
   if (skippedProtected.length) result.output += `\nskipped protected file(s) (reverted): ${skippedProtected.join(", ")}`;
   const outside = inputPath !== "" && REFACTOR_MOVE_SKILLS.has(s.skillId) ? await outsideInputPath(ctx, inputPath, written, plannedFiles) : undefined;
+  const applyTree = s.skillId === "skills/refactor-apply" ? halt.applyTree : undefined;
+  if (applyTree) await skipEmptyBatch(ctx, applyTree, reply);
   const problem = await checkSkillResult({
     skillId: s.skillId,
     reply,
@@ -529,8 +531,21 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
     outside,
   });
   if (problem !== null) return { ...result, ok: false, output: `${problem}\n${reply}` };
-  if (s.skillId === "skills/refactor-apply" && halt.applyTree) await undoSkippedBatch(ctx, halt.applyTree, reply);
+  if (applyTree) await undoSkippedBatch(ctx, applyTree, reply);
   return result;
+}
+
+/**
+ * A batch that Apply calls done but that changed no code (one that only measured) counts as skipped. As a failure it cost
+ * three repairs in a live run, and the next batch, which the repair had applied well, was rolled back with it.
+ */
+async function skipEmptyBatch(ctx: StageExecContext, tree: string, reply: string): Promise<void> {
+  const plan = await readPlanText(ctx);
+  if (plan === null || appliedStatus(reply, plan) !== "done") return;
+  const batch = await batchDiff(ctx, tree);
+  if (!batch || batch.files.some(isCodePath)) return;
+  await ctx.fs.write(planPathFor(ctx), markSkipped(reply, plan, "set to skipped by the loop, because it changed no code."), { expected_hash: null, force: true });
+  ctx.log("Apply called the batch done but changed no code, so it counts as skipped");
 }
 
 /**
