@@ -12,6 +12,11 @@ function doc({ files = [], imports = [], fns = {} }) {
   for (const [p, n] of Object.entries(fns)) for (let i = 0; i < n; i++) { const [node, edge] = fn(p, `f${i}`); nodes.push(node); edges.push(edge); }
   return { schemaVersion: 1, nodes, edges };
 }
+/** A graph-kit document whose file nodes carry metadata.loc as a decimal string, as the desktop writes it. */
+function docLoc(files, imports = []) {
+  const nodes = files.map(([p, loc]) => ({ id: `file:${p}`, kind: "file", metadata: loc === undefined ? {} : { loc: String(loc) } }));
+  return { schemaVersion: 1, nodes, edges: imports.map(([a, b]) => imp(a, b)) };
+}
 
 test("the header counts files, nodes and edges, and lists each import cycle's files", () => {
   const text = graphDigest(doc({ files: ["shop.py", "utils.py", "a.py"], imports: [["shop.py", "utils.py"], ["utils.py", "shop.py"]] }), { scope: "" });
@@ -31,7 +36,7 @@ test("the most depended-on files are listed by incoming imports, most first", ()
 test("the scope keeps only the files inside it, and the file lines carry imports, importers and functions", () => {
   const text = graphDigest(doc({ files: ["src/billing/a.py", "src/billing2/b.py", "src/c.py"], imports: [["src/billing/a.py", "src/c.py"]], fns: { "src/billing/a.py": 2 } }), { scope: "src/billing" });
   const scoped = text.split("## Files in scope")[1];
-  assert.match(scoped, /^- src\/billing\/a\.py · imports 1 · imported by 0 · 2 functions$/m);
+  assert.match(scoped, /^- src\/billing\/a\.py · unknown lines · imports 1 · imported by 0 · 2 functions$/m);
   assert.doesNotMatch(scoped, /billing2|src\/c\.py/);
 });
 
@@ -85,4 +90,45 @@ test("RULES.md cuts a huge line and never quotes a binary file", async () => {
   assert.ok(!out.includes("x".repeat(401)), "a line is cut at 400 characters");
   assert.match(out, /## AGENTS\.md\n\n\(not quoted: the file is not text\)/);
   assert.ok(!out.includes("\0"));
+});
+
+test("files over 500 lines are listed longest first within the scope, and None when there are none", () => {
+  const text = graphDigest(docLoc([["src/a.py", 700], ["src/b.py", 1382], ["src/c.py", 20], ["other/d.py", 900]]), { scope: "src" });
+  const over = text.split("## Files over 500 lines")[1].split("## Most depended-on files")[0];
+  assert.match(over, /^- src\/b\.py · 1382 lines\n- src\/a\.py · 700 lines$/m);
+  assert.doesNotMatch(over, /other|src\/c\.py/);
+  assert.match(graphDigest(docLoc([["a.py", 20]]), { scope: "" }), /## Files over 500 lines\n\nTests and generated files are left out\.\n\nNone\./);
+});
+
+test("a graph with no line counts says the files over 500 lines are unknown, not none", () => {
+  const text = graphDigest(doc({ files: ["a.py"] }), { scope: "" });
+  assert.match(text, /## Files over 500 lines\n\nTests and generated files are left out\.\n\nUnknown: /);
+  assert.match(text, /^- Whole repository: filesOver500Count: unknown · cycleCount: 0 · filesInCycles: 0 · maxFanIn: 0$/m);
+});
+
+test("the counters the planner's Expect line may name are spelled exactly", () => {
+  const text = graphDigest(docLoc([["a.py", 600], ["b.py", 20], ["c.py", 30]], [["a.py", "b.py"], ["b.py", "a.py"], ["c.py", "a.py"]]), { scope: "" });
+  assert.match(text, /^- Whole repository: filesOver500Count: 1 · cycleCount: 1 · filesInCycles: 2 · maxFanIn: 2$/m);
+});
+
+test("each file in scope shows its line count", () => {
+  const text = graphDigest(docLoc([["src/a.py", 120]]), { scope: "src" });
+  assert.match(text, /^- src\/a\.py · 120 lines · imports 0 · imported by 0 · 0 functions$/m);
+});
+
+test("tests and generated files are left out of the over-500 list, and the heading says so", () => {
+  const text = graphDigest(docLoc([["src/a.py", 700], ["tests/test_a.py", 900], ["src/generated/g.py", 1200]]), { scope: "" });
+  const over = text.split("## Files over 500 lines")[1].split("## Most depended-on files")[0];
+  assert.match(over, /^Tests and generated files are left out\.$/m);
+  assert.match(over, /^- src\/a\.py · 700 lines$/m);
+  assert.doesNotMatch(over, /test_a|g\.py/);
+  assert.match(text, /^- Whole repository: filesOver500Count: 1 · /m);
+});
+
+test("a scope with no long file says None while the repository has one", () => {
+  const text = graphDigest(docLoc([["src/small.py", 20], ["other/big.py", 900]]), { scope: "src" });
+  const over = text.split("## Files over 500 lines")[1].split("## Most depended-on files")[0];
+  assert.match(over, /^None\.$/m);
+  assert.doesNotMatch(over, /big\.py/);
+  assert.match(text, /^- Whole repository: filesOver500Count: 1 · /m);
 });

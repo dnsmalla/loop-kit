@@ -1,6 +1,7 @@
 // The Test loop's step plan: one `### T<n> <path> (status: …)` step per untested SOURCE FILE, written by code from the test
 // map, so a whole-repository run is divided at plan time and executed one step at a time (test-steps.ts). The agent only
 // marks its own step done or skipped; statuses, IDs and the agent's reason lines survive every regeneration.
+import { BIG_FILE_LOC } from "./codegraph.ts";
 import { SKIP, ensureDir, type TestMap, type TestMapFs, type TestPlanInfo, type TestStructure } from "./testmap.ts";
 import { TEST_PLAN_PATH, isTestFileName, isTestPath } from "./protected.ts";
 
@@ -11,8 +12,6 @@ export interface TestPlanText { plan: string; done: string | null; info: TestPla
 interface Step { id: number; path: string; status: StepStatus; body: string[] }
 
 export const TEST_PLAN_DONE_PATH = "llm-doc/loop/test/TEST-PLAN-DONE.md";
-/** A file over this many lines is split by a refactor first, not tested in one step. */
-export const BIG_FILE_LOC = 500;
 const LIVE_LINE_LIMIT = 250;
 const LIVE_TODO_STEPS = 40;
 const MAX_FUNCTIONS = 8;

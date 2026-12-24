@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Core: the Refactoring loop counts files over 500 lines from the graph's file nodes (`metadata.loc`), not only the old
+  `files[]` shape, so `GRAPH.md` lists them and the graph check sees a split. A refactor fails only when it leaves more
+  files over 500 lines and more lines over the limit; test and generated files are left out. A graph with no line counts
+  reads as unknown, never as 0 lines, and is not compared.
 - Autotasks: removed the folder and skill picker helpers (`folders.ts`, `skills.ts`). No Auto Task reads an input folder, an
   output folder or a skill, and llm-ide no longer shows those settings.
 - Core: Refactor Conform gets the diff of the batch just applied and may fix only its added lines. Changing code in a file the

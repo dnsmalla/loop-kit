@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cycleCount, cycleGroups, GRAPH_FILE_LIMIT, GRAPH_READ_MAX, graphShape, runCodeGraph, validateGraphDoc } from "../src/codegraph.ts";
+import { cycleCount, cycleGroups, fileLoc, GRAPH_FILE_LIMIT, GRAPH_READ_MAX, graphShape, runCodeGraph, validateGraphDoc } from "../src/codegraph.ts";
 
 function mem(files) {
   return {
@@ -205,4 +205,115 @@ test("the snapshot result carries the validated document for the digest", async 
 
 test("cycleGroups returns each cycle's files", async () => {
   assert.deepEqual(cycleGroups([{ from: "a", to: "b" }, { from: "b", to: "a" }, { from: "c", to: "c" }]).map((g) => g.sort()), [["a", "b"], ["c"]]);
+});
+
+const locKit = (files) => JSON.stringify({ schemaVersion: 1, nodes: files.map(([p, loc]) => ({ id: `file:${p}`, kind: "file", metadata: { loc: String(loc) } })), edges: [] });
+
+test("fileLoc reads a file node's decimal-string loc, or null when the graph has no count", () => {
+  assert.equal(fileLoc({ id: "file:a.py", kind: "file", metadata: { loc: "1382" } }), 1382);
+  assert.equal(fileLoc({ id: "file:a.py", kind: "file", metadata: {} }), null);
+  assert.equal(fileLoc({ id: "file:a.py", kind: "file", metadata: { loc: "many" } }), null);
+  assert.equal(fileLoc({ id: "symbol:a#f", kind: "function", metadata: { loc: "3" } }), null);
+});
+
+test("a file node's line count over 500 is counted, and a refactor that adds one fails verify", async () => {
+  const files = { [G]: locKit([["a.py", 100]]) };
+  const fs = mem(files);
+  assert.match((await runCodeGraph(fs, "snapshot", G, B)).output, /0 over 500 lines/);
+  files[G] = locKit([["a.py", 1382]]);
+  const r = await runCodeGraph(fs, "verify", G, B);
+  assert.equal(r.passed, false);
+  assert.match(r.output, /files over 500 lines 0 → 1/);
+});
+
+test("a split that brings a file under 500 lines passes and says so", async () => {
+  const files = { [G]: locKit([["a.py", 1382], ["b.py", 20]]) };
+  const fs = mem(files);
+  assert.match((await runCodeGraph(fs, "snapshot", G, B)).output, /1 over 500 lines/);
+  files[G] = locKit([["a.py", 300], ["b.py", 20], ["c.py", 480]]);
+  const r = await runCodeGraph(fs, "verify", G, B);
+  assert.equal(r.passed, true, r.output);
+  assert.match(r.output, /files over 500 lines 1 → 0/);
+});
+
+test("a graph without line counts is not compared on them, and the snapshot says they are unknown", async () => {
+  const files = { [G]: kit(["a.py"], []) };
+  const fs = mem(files);
+  assert.match((await runCodeGraph(fs, "snapshot", G, B)).output, /line counts unknown/);
+  files[G] = locKit([["a.py", 900]]);
+  const r = await runCodeGraph(fs, "verify", G, B);
+  assert.equal(r.passed, true, r.output);
+  assert.doesNotMatch(r.output, /over 500/);
+});
+
+test("a split that brings the total lines over the limit down passes, and the text says so", async () => {
+  const files = { [G]: locKit([["a.ts", 1400]]) };
+  const fs = mem(files);
+  await runCodeGraph(fs, "snapshot", G, B);
+  files[G] = locKit([["a.ts", 700], ["b.ts", 700]]);
+  const r = await runCodeGraph(fs, "verify", G, B);
+  assert.equal(r.passed, true, r.output);
+  assert.match(r.output, /files over 500 lines 1 → 2, lines over the limit 900 → 400/);
+});
+
+test("a split of 3000 lines into 2300 and 700 passes, since the lines over the limit go 2500 → 2000", async () => {
+  const files = { [G]: locKit([["a.ts", 3000]]) };
+  const fs = mem(files);
+  await runCodeGraph(fs, "snapshot", G, B);
+  files[G] = locKit([["a.ts", 2300], ["b.ts", 700]]);
+  const r = await runCodeGraph(fs, "verify", G, B);
+  assert.equal(r.passed, true, r.output);
+  assert.match(r.output, /lines over the limit 2500 → 2000/);
+});
+
+test("a merge that makes a new file over the limit fails, and names the file", async () => {
+  const files = { [G]: locKit([["a.ts", 600], ["b.ts", 400]]) };
+  const fs = mem(files);
+  await runCodeGraph(fs, "snapshot", G, B);
+  files[G] = locKit([["a.ts", 600], ["c.ts", 700]]);
+  const r = await runCodeGraph(fs, "verify", G, B);
+  assert.equal(r.passed, false);
+  assert.match(r.output, /new file\(s\) over 500 lines: c\.ts \(700\)/);
+});
+
+test("a file already over the limit that gains 5 lines passes when no new file goes over", async () => {
+  const files = { [G]: locKit([["a.ts", 1231]]) };
+  const fs = mem(files);
+  await runCodeGraph(fs, "snapshot", G, B);
+  files[G] = locKit([["a.ts", 1236]]);
+  const r = await runCodeGraph(fs, "verify", G, B);
+  assert.equal(r.passed, true, r.output);
+});
+
+test("a long file that moves to a new path and gains import lines passes", async () => {
+  const files = { [G]: locKit([["a.ts", 1200]]) };
+  const fs = mem(files);
+  await runCodeGraph(fs, "snapshot", G, B);
+  files[G] = locKit([["lib/a.ts", 1203]]);
+  const r = await runCodeGraph(fs, "verify", G, B);
+  assert.equal(r.passed, true, r.output);
+});
+
+test("a test file that grows from 495 to 505 lines is not counted", async () => {
+  const tests = ["tests/a.test.ts", "src/x_tests.rs", "src/x_test.rs", "src/x/tests.rs"];
+  const files = { [G]: locKit(tests.map((p) => [p, 495])) };
+  const fs = mem(files);
+  await runCodeGraph(fs, "snapshot", G, B);
+  files[G] = locKit(tests.map((p) => [p, 505]));
+  const r = await runCodeGraph(fs, "verify", G, B);
+  assert.equal(r.passed, true, r.output);
+  assert.doesNotMatch(r.output, /over 500|over the limit/);
+});
+
+test("a Rust file whose name only ends in 'tests' is still counted", async () => {
+  const files = { [G]: locKit([["src/contests.rs", 900]]) };
+  assert.match((await runCodeGraph(mem(files), "snapshot", G, B)).output, /1 over 500 lines/);
+});
+
+test("a generated file over the limit is ignored", async () => {
+  const files = { [G]: locKit([["src/generated/x.ts", 1200], ["templates.generated.ts", 900]]) };
+  const fs = mem(files);
+  assert.match((await runCodeGraph(fs, "snapshot", G, B)).output, /0 over 500 lines/);
+  files[G] = locKit([["src/generated/x.ts", 1200], ["templates.generated.ts", 900], ["src/a.ts", 10]]);
+  assert.equal((await runCodeGraph(fs, "verify", G, B)).passed, true);
 });

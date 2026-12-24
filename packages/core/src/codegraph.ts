@@ -4,22 +4,62 @@
 // (`nodes` + `edges`, which the desktop writes) and the Mac's older `files` + `calls` report.
 //
 // A refactor may rightly shrink the graph (a dead file deleted, duplicates merged), so fewer nodes or edges is reported,
-// not failed. What fails: a new import cycle, a new file over 500 lines (old shape only), or a graph that came back empty.
+// not failed. What fails: a new import cycle, more files over 500 lines together with more lines over that limit, or a
+// graph that came back empty. Line counts come from the old `files[]` shape's `loc` or from file nodes' `metadata.loc`; a
+// graph with no counts is not compared on them.
 import { ensureDir } from "./kit/host-error.ts";
 import { parentOf } from "./kit/paths.ts";
+import { isTestFileName, isTestPath } from "./protected.ts";
 import type { FsApi } from "./types/fs.ts";
 
 export type CodeGraphFs = Pick<FsApi, "read" | "write" | "create">;
-export interface GraphShape { files: number; nodes: number; edges: number; cycles: number; over500: number }
+export interface GraphShape { files: number; nodes: number; edges: number; cycles: number; over500: number; over500Files: FileCount[]; excess: number; counted: boolean }
+export interface FileCount { path: string; loc: number }
 /** `graph` is the validated snapshot document, set on a successful snapshot (the digest is built from it). */
 export interface CodeGraphResult { passed: boolean; output: string; graph?: GraphDoc }
 /** The most a loop reads of a code graph: the host's read cap (fs_ops.rs READ_HARD_MAX). */
 export const GRAPH_READ_MAX = 32 * 1024 * 1024;
 /** graph-kit stops scanning at this many files; a snapshot that reaches it says so. */
 export const GRAPH_FILE_LIMIT = 20_000;
+/** A file over this many lines is split by a refactor first, not tested in one step. */
+export const BIG_FILE_LOC = 500;
+
+export interface GraphNode { id?: string; kind?: string; metadata?: { loc?: unknown } }
+
+/** A file node's line count from `metadata.loc` (a decimal string), or null when the graph has no count for it. */
+export function fileLoc(node: GraphNode): number | null {
+  const loc = node.metadata?.loc;
+  return node.kind === "file" && typeof loc === "string" && /^\d+$/.test(loc) ? Number(loc) : null;
+}
+
+/** Rust keeps tests beside the source (`x_tests.rs`, `tests.rs`). Not in protected.ts: that list also decides what agents may edit. */
+const RUST_TEST_FILE = /(^|\/|_)tests?\.rs$/;
+
+/** A path part or name part is `generated` (`src/generated/x.ts`, `templates.generated.ts`): written by a tool, not split by hand. */
+function isGeneratedPath(path: string): boolean {
+  return path.split(/[/.]/).includes("generated");
+}
+
+/**
+ * The files a refactor may split, with their line counts, or null when the graph has no counts at all.
+ * Test and generated files are left out: a refactor does not split them, so they must not fail or fill the digest.
+ */
+export function splittableFileCounts(g: GraphDoc): FileCount[] | null {
+  // Old shape: a file's `loc`; graph-kit: the file node's count. Both name the file by path, so one map.
+  const counts = new Map<string, number>();
+  for (const f of g.files ?? []) if (f.path && typeof f.loc === "number") counts.set(f.path, f.loc);
+  for (const n of g.nodes ?? []) {
+    const loc = fileLoc(n);
+    if (n.id?.startsWith("file:") && loc !== null) counts.set(n.id.slice("file:".length), loc);
+  }
+  if (counts.size === 0) return null;
+  return [...counts]
+    .filter(([path]) => !isTestPath(path) && !isTestFileName(path) && !RUST_TEST_FILE.test(path) && !isGeneratedPath(path))
+    .map(([path, loc]) => ({ path, loc }));
+}
 
 export interface GraphDoc {
-  nodes?: Array<{ id?: string; kind?: string }>; edges?: Array<{ fromId?: string; toId?: string; kind?: string }>;
+  nodes?: GraphNode[]; edges?: Array<{ fromId?: string; toId?: string; kind?: string }>;
   calls?: Array<{ from?: string; to?: string }>; files?: Array<{ path?: string; loc?: number; functions?: unknown[] }>;
 }
 
@@ -30,12 +70,18 @@ export function graphShape(g: GraphDoc): GraphShape {
   const fileImports = (g.edges ?? [])
     .filter((e) => e.kind === "imports" && e.fromId?.startsWith("file:") && e.toId?.startsWith("file:"))
     .map((e) => ({ from: e.fromId, to: e.toId }));
+  const splittable = splittableFileCounts(g);
+  const over500Files = (splittable ?? []).filter((f) => f.loc > BIG_FILE_LOC);
   return {
     nodes: g.nodes?.length ?? fnCount,
     edges: (g.edges?.length ?? 0) + (g.calls?.length ?? 0),
     files: g.files ? g.files.length : (g.nodes ?? []).filter((n) => n.kind === "file").length,
     cycles: cycleCount(g.calls ?? []) + cycleCount(fileImports),
-    over500: (g.files ?? []).filter((f) => (f.loc ?? 0) > 500).length,
+    over500: over500Files.length,
+    over500Files,
+    // The lines past the limit, summed: a split that moves lines into a new file lowers this.
+    excess: over500Files.reduce((sum, f) => sum + f.loc - BIG_FILE_LOC, 0),
+    counted: splittable !== null,
   };
 }
 
@@ -140,7 +186,8 @@ export async function runCodeGraph(fs: CodeGraphFs, op: "snapshot" | "verify", g
     await ensureDir(fs, parentOf(beforePath));
     await fs.write(beforePath, text, { expected_hash: null, force: true });
     const limit = Array.isArray(cur.doc.nodes) && current.files >= GRAPH_FILE_LIMIT ? `\nwarning: the scan reached graph-kit's ${GRAPH_FILE_LIMIT}-file limit; files beyond it are not in the graph` : "";
-    return { passed: true, output: `snapshot · ${current.files} file(s), ${current.nodes} node(s), ${current.edges} edge(s), ${current.cycles} cycle(s), ${current.over500} over 500 lines → ${beforePath}${limit}`, graph: cur.doc };
+    const over = current.counted ? `${current.over500} over 500 lines` : "line counts unknown";
+    return { passed: true, output: `snapshot · ${current.files} file(s), ${current.nodes} node(s), ${current.edges} edge(s), ${current.cycles} cycle(s), ${over} → ${beforePath}${limit}`, graph: cur.doc };
   }
   const baseRead = await readText(fs, beforePath);
   if (baseRead === null) return { passed: false, output: `no snapshot at ${beforePath}; run the snapshot graph stage first` };
@@ -149,12 +196,20 @@ export async function runCodeGraph(fs: CodeGraphFs, op: "snapshot" | "verify", g
   if ("error" in base) return { passed: false, output: `the baseline snapshot is invalid: ${base.error}; run the snapshot stage again` };
   const before = graphShape(base.doc);
   const worse: string[] = [];
+  // Fails only when there are more files over the limit AND more lines over it: a good split lowers the lines, and a long
+  // file that only moved to a new path (and gained some import lines) leaves the number of files the same.
+  const counted = before.counted && current.counted;
+  const beforeOver = new Set(before.over500Files.map((f) => f.path));
+  const newOver = current.over500Files.filter((f) => !beforeOver.has(f.path));
+  if (counted && current.over500 > before.over500 && current.excess > before.excess) worse.push(`new file(s) over 500 lines: ${newOver.map((f) => `${f.path} (${f.loc})`).join(", ")}`);
   if (current.cycles > before.cycles) worse.push(`cycles ${before.cycles} → ${current.cycles}`);
-  if (current.over500 > before.over500) worse.push(`files over 500 lines ${before.over500} → ${current.over500}`);
   if (before.nodes > 0 && current.nodes === 0) worse.push("the graph came back empty");
   const delta = (name: string, a: number, b: number) => `${b} ${name}${a === b ? "" : ` (${b > a ? "+" : ""}${b - a})`}`;
   const shape = [delta("file(s)", before.files, current.files), delta("node(s)", before.nodes, current.nodes), delta("edge(s)", before.edges, current.edges), delta("cycle(s)", before.cycles, current.cycles)].join(", ");
+  // Shown whenever either number moved, so a split that lowers only the excess is visible; an unknown count is never "0".
+  const changed = counted && (current.over500 !== before.over500 || current.excess !== before.excess);
+  const limits = changed ? ` · files over 500 lines ${before.over500} → ${current.over500}, lines over the limit ${before.excess} → ${current.excess}` : "";
   return worse.length
-    ? { passed: false, output: `graph regressed: ${worse.join(", ")} · ${shape}` }
-    : { passed: true, output: `graph ok · ${shape}` };
+    ? { passed: false, output: `graph regressed: ${worse.join(", ")}${limits} · ${shape}` }
+    : { passed: true, output: `graph ok · ${shape}${limits}` };
 }
