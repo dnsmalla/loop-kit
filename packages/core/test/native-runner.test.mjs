@@ -293,6 +293,21 @@ test("R6: a stage with no allowsRepair field is repairable; only an explicit fal
   assert.match(disabled.statusSummary, /repair is disabled/);
 });
 
+test("a failed graph snapshot ends the run without an AI repair; a failed graph check is still repaired", async () => {
+  const run = async (graphOp) => {
+    let repairs = 0;
+    const out = await runNativeLoop(cfg([stage("g", "Graph", { kind: "codeGraph", graphOp })]), {
+      async runStage() { return { ok: false, output: "graph invalid" }; },
+      async repair() { repairs += 1; return { ok: true, output: "" }; }, log() {},
+    });
+    return { repairs, out };
+  };
+  const snapshot = await run("snapshot");
+  assert.equal(snapshot.repairs, 0);
+  assert.equal(snapshot.out.statusSummary, "Graph failed; an AI repair cannot fix the graph itself");
+  assert.ok((await run("verify")).repairs > 0);
+});
+
 test("the pause sits between stages: a 3-stage passing run sleeps twice, never before the first or after the last", async () => {
   const sleeps = [];
   const out = await runNativeLoop(cfg([stage("a", "A"), stage("b", "B"), stage("c", "C")], { stageDelaySeconds: 2 }), {

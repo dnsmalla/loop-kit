@@ -171,6 +171,17 @@ test("a red Test Baseline restores the batch and leaves it todo instead of block
   assert.match(out.statusSummary, /R1 rolled back and left todo: /);
 });
 
+test("a graph snapshot that fails before a later batch leaves that batch todo instead of blocking it", async () => {
+  const { state, deps, opts } = fakeRun({ plan: TODO("R1") + "\n" + TODO("R2") });
+  const inner = deps.runStage;
+  deps.runStage = async (s, prior) => (s.id === "snap" && state.applied === "R1" ? { ok: false, output: "graph rescan failed" } : inner(s, prior));
+  const out = await runRefactorBatches(config(ALL), deps, opts);
+  assert.equal(state.ran.filter((id) => id === "apply").length, 1, "R2 was never tried");
+  assert.match(state.plan, /### R2 — R2 \(status: todo\)/);
+  assert.doesNotMatch(state.plan, /Blocked:/);
+  assert.match(out.statusSummary, /R2 rolled back and left todo/);
+});
+
 test("the cost ceiling is per run: the batch that reaches it is rolled back and left todo", async () => {
   const { state, deps, opts } = fakeRun({ plan: TODO("R1") + "\n" + TODO("R2") });
   const paid = { ...deps, async runStage(s, prior) { const r = await deps.runStage(s, prior); return s.id === "apply" ? { ...r, usage: { costUsd: 3 } } : r; } };

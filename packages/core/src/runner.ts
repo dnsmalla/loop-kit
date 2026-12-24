@@ -718,9 +718,11 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     if (deps.isCancelled?.()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "run cancelled", cancelled: true };
     const used = repairs.get(failed.stage.id) ?? 0;
     // Only an explicit false disables repair: an in-memory template stage carries no allowsRepair at all.
-    if (failed.stage.allowsRepair === false) {
+    // A snapshot fails on a missing, broken, oversized or empty graph or a host error: no edit to the project repairs it.
+    const noRepair = failed.stage.allowsRepair === false ? "repair is disabled for this stage" : procOf(failed.stage) === "graph.snapshot" ? "an AI repair cannot fix the graph itself" : null;
+    if (noRepair) {
       iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
-      return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: failed.stage, statusSummary: `${failed.stage.name} failed; repair is disabled for this stage` };
+      return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: failed.stage, statusSummary: `${failed.stage.name} failed; ${noRepair}` };
     }
     if (used >= Math.max(1, config.maxRepairsPerStage)) {
       iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });

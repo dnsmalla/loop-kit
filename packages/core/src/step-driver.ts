@@ -342,11 +342,11 @@ export async function runSteps(r: StepRecipe, config: LoopEngineConfig, deps: Ru
     const failedOut = r.noRepair ? [...sub.stages].reverse().find((o) => !o.ok) : undefined;
     const failing = failedOut?.output.split("\n").find((l) => (failedOut.stage.kind === "shellCommand" ? /^\s*(not ok\b|FAIL\b|FAILED\b|✖|E\s{2,}|\w*Error\b)/.test(l) : l.trim() !== ""));
     const reason = (unmarked ? `${todo.id} is still todo after its run` : oneLine(sub.statusSummary)) + (failing ? ` (${oneLine(failing).slice(0, 160)})` : "");
-    // A red Test Baseline or a failed agent/transport call says nothing about the step itself: it is restored and left
-    // todo to be retried as-is. Anything else blocks it, so the next plan works around it.
+    // A red Test Baseline, a failed graph snapshot or a failed agent/transport call says nothing about the step itself: it
+    // is restored and left todo to be retried as-is. Anything else blocks it, so the next plan works around it.
     const failedProcess = sub.failedStage ? procOf(sub.failedStage) : undefined;
     const suiteWasRed = redBefore && failedProcess !== undefined && r.baselineProcesses.includes(failedProcess);
-    const leftTodo = sub.errored === true || (r.baselineStageProcess !== null && failedProcess === r.baselineStageProcess) || budgetStop(sub.statusSummary) || suiteWasRed;
+    const leftTodo = sub.errored === true || (r.baselineStageProcess !== null && failedProcess === r.baselineStageProcess) || failedProcess === "graph.snapshot" || budgetStop(sub.statusSummary) || suiteWasRed;
     pending = null;
     try {
       await opts.restore(tree);
