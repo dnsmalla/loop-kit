@@ -366,7 +366,7 @@ test("a repair in a refactoring loop is told to keep public names and signatures
   const refactor = { ...regressionLoopOf(s), config: { ...regressionLoopOf(s).config, stages: [apply, s] } };
   for (const [loop, sent] of [[refactor, true], [regressionLoopOf(s), false]]) {
     await createStageDeps(ctxOf({ core }).ctx, loop).repair(s, "cycles 0 → 1", 1);
-    assert.equal(/keep every public name importable .* signature and return type/.test(calls.at(-1)[1].body.message), sent);
+    assert.equal(/keep every public name importable .* signature and return type.* quotes a rule or goal/.test(calls.at(-1)[1].body.message), sent);
   }
 });
 
@@ -984,18 +984,19 @@ test("Conform gets the diff of the batch, measured from before Apply first ran, 
   assert.deepEqual(r.since(), ["tree1", "tree3"]);
 });
 
-test("Conform is told which public names the whole run took out of the batch's files, and nothing when there are none", async () => {
+test("Conform is told which public names the batch took, not what an earlier batch did, and nothing when there are none", async () => {
   const head = "diff --git a/src/mod.py b/src/mod.py\n--- a/src/mod.py\n+++ b/src/mod.py\n@@ -1,3 +1 @@\n";
   const batchOnly = { ...modDiff, text: `${head}+badName = 1\n` };
-  const whole = { ...modDiff, text: `${head}-RATE = 85\n-kept = 2\n+from src.other import kept\n` };
-  const r = conformRun((a) => (a.since ? batchOnly : whole));
+  const took = { ...modDiff, text: `${head}-RATE = 85\n-kept = 2\n+from src.other import kept\n` };
+  const whole = { ...modDiff, text: took.text.replace("-RATE", "-EARLIER = 1\n-RATE") };
+  const r = conformRun((a) => (a.since ? took : whole));
   await r.deps.runStage(r.apply, []);
   await r.deps.runStage(r.conform, []);
-  assert.match(r.asked.at(-1)[1].body.message, /took out of a file of the batch[^]*\nsrc\/mod\.py: RATE\n[^]*Put a name back as an import/);
+  assert.match(r.asked.at(-1)[1].body.message, /taken from the callers of a file[^]*\nsrc\/mod\.py: RATE\n[^]*comes back as an import/);
   const quiet = conformRun(batchOnly);
   await quiet.deps.runStage(quiet.apply, []);
   await quiet.deps.runStage(quiet.conform, []);
-  assert.doesNotMatch(quiet.asked.at(-1)[1].body.message, /took out of a file of the batch/);
+  assert.doesNotMatch(quiet.asked.at(-1)[1].body.message, /taken from the callers of a file/);
 });
 
 test("Conform may not change code the batch did not touch, and is not paid for when the batch changed no code", async () => {
@@ -1497,12 +1498,12 @@ test("reviewStep clears the verdict file, reviews the step diff since the snapsh
   assert.match(body.message, /\+added line/);
 });
 
-test("the review of a refactor batch is told which public names and signatures went, judged against the branch's start; another step is not", async () => {
+test("the review of a refactor batch is told which public names and signatures it took, not what an earlier batch did; another step is not", async () => {
   const head = "diff --git a/src/mod.py b/src/mod.py\n--- a/src/mod.py\n+++ b/src/mod.py\n@@ -1,3 +1 @@\n";
   const messageFor = async (step) => {
     const host = async (command, args) => {
       if (command === "loop_changed_paths") return [];
-      if (command === "loop_worktree_diff") return { text: args.since ? `${head}+x = 1\n` : `${head}-RATE = 85\n-def run(a) -> int:\n+x = 1\n`, truncated: false, files: ["src/mod.py"] };
+      if (command === "loop_worktree_diff") return { text: args.since ? `${head}-def run(a) -> int:\n+x = 1\n` : `${head}-RATE = 85\n-def run(a) -> int:\n+x = 1\n`, truncated: false, files: ["src/mod.py"] };
       return null;
     };
     let message = "";
@@ -1511,8 +1512,8 @@ test("the review of a refactor batch is told which public names and signatures w
     return message;
   };
   const told = await messageFor({ ...buildStep, skillId: "skills/refactor-apply" });
-  assert.match(told, /\nsrc\/mod\.py: RATE; run; run\(a\) -> int\n[^]*is a \[high\] finding[^]*is no reason/);
-  assert.doesNotMatch(await messageFor(buildStep), /took out of a file of the batch/);
+  assert.match(told, /\nsrc\/mod\.py: run; run\(a\) -> int\n[^]*is a \[high\] finding[^]*is no reason/);
+  assert.doesNotMatch(await messageFor(buildStep), /taken from the callers of a file/);
 });
 
 test("reviewStep skips without calling the agent when the step changed no files", async () => {

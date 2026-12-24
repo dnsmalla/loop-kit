@@ -59,7 +59,7 @@ export async function takeStepSnapshot(ctx: StageExecContext): Promise<StepSnaps
 }
 
 /** The step's diff since its checkpoint. A lost checkpoint falls back to the run's whole diff (logged), never a skip. */
-async function stepDiff(ctx: StageExecContext, runId: string, snapshot: StepSnapshot): Promise<{ text: string; truncated: boolean; changedFiles: number | null; files: string[] }> {
+async function stepDiff(ctx: StageExecContext, runId: string, snapshot: StepSnapshot): Promise<{ text: string; truncated: boolean; changedFiles: number | null }> {
   let d: { text?: unknown; truncated?: unknown; files?: unknown };
   try {
     d = await ctx.host<typeof d>("loop_worktree_diff", { runId, since: snapshot.tree });
@@ -68,15 +68,14 @@ async function stepDiff(ctx: StageExecContext, runId: string, snapshot: StepSnap
     d = await ctx.host<typeof d>("loop_worktree_diff", { runId });
   }
   // The host already leaves .factory/ out of the diff, so an empty list means the step touched no reviewable file.
-  return { text: typeof d.text === "string" ? d.text : "", truncated: d.truncated === true, changedFiles: Array.isArray(d.files) ? d.files.length : null, files: decodeWorktreeDiff(d).files };
+  return { text: typeof d.text === "string" ? d.text : "", truncated: d.truncated === true, changedFiles: Array.isArray(d.files) ? d.files.length : null };
 }
 
-/** The message section on what callers of `files` lost, or nothing when they lost nothing. */
-export async function lostSince(ctx: StageExecContext, files: readonly string[], order: "restore" | "judge"): Promise<string[]> {
-  // Against the branch's start, not the step's: a later batch may drop the import an earlier one left behind.
+/** The message section on what the batch behind `step` took from callers, or nothing when it took nothing. */
+export async function lostSince(ctx: StageExecContext, step: { text: string; truncated: boolean }, order: "restore" | "judge"): Promise<string[]> {
   const whole = await ctx.host<unknown>("loop_worktree_diff", { runId: ctx.runId }).then(decodeWorktreeDiff, () => null);
   if (!whole || whole.truncated) ctx.log("the whole diff could not be read in full, so not every lost public name may be listed");
-  const lost = whole ? lostNames(whole, files) : new Map<string, string[]>();
+  const lost = whole ? lostNames(step, whole) : new Map<string, string[]>();
   return lost.size > 0 ? [lostNamesSection(lost, order)] : [];
 }
 
@@ -135,7 +134,7 @@ export async function reviewStepOnce(ctx: StageExecContext, loop: LoopDefinition
   // change the text cannot show, so it stays a counted skip.
   if (diff.changedFiles === 0) return { ...skipped("the step changed no files"), noChange: true };
   if (diff.text.trim() === "") return skipped("the step's diff is empty");
-  const message = reviewMessage(loop, stage, outputPath, ctx.runCommand, diff, stage.skillId === "skills/refactor-apply" ? await lostSince(ctx, diff.files, "judge") : []);
+  const message = reviewMessage(loop, stage, outputPath, ctx.runCommand, diff, stage.skillId === "skills/refactor-apply" ? await lostSince(ctx, diff, "judge") : []);
   const reviewMs = capByBudget(stage, STEP_REVIEW_TIMEOUT_MS);
   const before = await dirtyBefore(ctx);
   const g: GuardedCallOutcome<AgentRunReply> = await guardedAgentCall<AgentRunReply>({

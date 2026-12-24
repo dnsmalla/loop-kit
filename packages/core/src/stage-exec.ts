@@ -385,7 +385,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   if (batch && !batch.files.some(isCodePath)) return { ok: true, output: "The batch changed no code, so there was nothing to check against the rules." };
   if (batch) {
     parts.push(batchDiffSection(batch));
-    parts.push(...await lostSince(ctx, batch.files, "restore"));
+    parts.push(...await lostSince(ctx, batch, "restore"));
   }
   else if (s.skillId === "skills/refactor-conform" && ctx.runId !== null) ctx.log("the batch's changes could not be read, so Conform is not held to them");
   if (s.skillId === "skills/refactor-conform" && halt.conformFailure !== undefined) {
