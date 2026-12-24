@@ -154,6 +154,24 @@ test("a skill stage that fails keeps the spend the core reported for the call", 
   assert.deepEqual(r.usage, { costUsd: 0.12 });
 });
 
+test("a call cut short by the run's cost limit ends the run as the cost ceiling, not as an agent failure", async () => {
+  const core = {
+    async request() {
+      throw Object.assign(new Error("the run's cost limit was reached during this step"), { code: "COST_LIMIT", details: { usage: { costUsd: 0.25 } } });
+    },
+  };
+  const { ctx } = ctxOf({ core });
+  const plan = stage({ id: "s3", name: "Plan", kind: "skill", command: null, skillId: "skills/writing-plans" });
+  const loop = loopOf([plan]);
+  const out = await runNativeLoop({ ...loop.config, maxCostUsd: 5 }, { log() {}, ...createStageDeps(ctx, loop) });
+  assert.match(out.statusSummary, /^cost ceiling reached during this step; the run stopped$/);
+  assert.equal(out.passed, false);
+  assert.equal(out.errored, undefined);
+  assert.equal(out.blocked, undefined);
+  assert.equal(out.costUsd, 0.25, "the cut-off call is still metered");
+  assert.deepEqual(out.stages.length, 1, "no repair agent is paid after the limit");
+});
+
 test("a shell stage that loses the server link ends the run interrupted (marker kept), not failed", async () => {
   const lost = Object.assign(new Error("the connection to the server was lost"), { code: "lost_connection" });
   const { host } = fakeHost({ loop_run_stage: () => { throw lost; } });

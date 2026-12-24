@@ -1,7 +1,7 @@
 // Write guards for one agent call in the native Loop: the protected-path check, the halt an unsafe write raises, and the
 // check that a report was really written. Shared by stage execution and the AI step review, so a review's writes meet
 // the same rules as any other agent stage.
-import type { AgentWrites } from "./agent-call.ts";
+import { COST_LIMIT_STOP, type AgentWrites } from "./agent-call.ts";
 import type { LoopDefinition } from "./model.ts";
 import type { StageRunResult } from "./runner.ts";
 import { checkWrites } from "./protected.ts";
@@ -58,6 +58,7 @@ export function wroteReport(r: AgentWrites, path: string): boolean {
 
 /** The reason the run must stop after one agent call, or null when its writes were acceptable. */
 export function stopReason(g: { error: string | null; violation: string | null }): string | null {
+  if (g.error === COST_LIMIT_STOP && g.violation === null) return g.error;
   if (g.error !== null) return `the agent call failed (${g.error})${g.violation ? `; ${g.violation}` : ""}`;
   return g.violation;
 }
@@ -66,7 +67,7 @@ export function stopReason(g: { error: string | null; violation: string | null }
 export function haltOn(ctx: StageExecContext, halt: HaltState, violation: string | null, stop: string | null): StageRunResult {
   const output = stop ?? "the agent call failed";
   if (violation === null && ctx.isCancelled()) return { ok: false, output };
-  halt.isError = violation === null;
+  halt.isError = violation === null && output !== COST_LIMIT_STOP;
   halt.reason = `${output}; the run stopped`;
   return { ok: false, output };
 }

@@ -2,6 +2,7 @@
 // enabled stages from the top, except a runOnce stage that already passed in this run; an advisory failure is recorded but does not gate; a blocking failure may be repaired
 // up to maxRepairsPerStage; the run ends at a repair budget, the consecutive non-improving stop, or maxIterations.
 // A stage that runs once per run (runsOncePerRun) is skipped in later iterations once it has passed.
+import { COST_LIMIT_STOP } from "./agent-call.ts";
 import { NO_CHANGE_STATUS, cutCodePoints } from "./no-change.ts";
 import { clampIterations, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { PROCESS_BY_ID, procOf } from "./processes.ts";
@@ -331,8 +332,9 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
   const haltedOutcome = (): LoopRunOutcome | null => {
     const reason = deps.halt?.();
     if (!reason) return null;
-    const errored = deps.haltIsError?.() === true;
-    return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: reason, ...(errored ? { errored: true } : { blocked: true }) };
+    // A call cut short by the run's cost limit ends like the limit reached between two stages: neither an error nor a block.
+    const kind = reason.startsWith(COST_LIMIT_STOP) ? {} : deps.haltIsError?.() === true ? { errored: true } : { blocked: true };
+    return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: reason, ...kind };
   };
   const heldOutcome = async (): Promise<LoopRunOutcome | null> => {
     if (!deps.holdWhilePaused) return null;

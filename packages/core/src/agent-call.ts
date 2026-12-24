@@ -1,7 +1,11 @@
 // One agent call whose writes are checked whether it returns or THROWS (a timeout, a dropped connection). The Mac
 // re-checks after a throw (`withScopeGuard`): an agent can write files and then fail, and those writes must go through
 // the same policy as a normal return. Shared by the Loop (skill and repair stages) and Auto Tasks (read-only revert).
+import { hostErrorCode } from "./kit/host-error.ts";
 import { wasDirtyBefore } from "./protected.ts";
+
+/** What a call cut short by the run's own cost limit says (the core's code COST_LIMIT): the limit, not a failure. */
+export const COST_LIMIT_STOP = "cost ceiling reached during this step";
 
 export interface AgentWrites { changedPaths?: string[]; createdPaths?: string[] }
 
@@ -46,7 +50,7 @@ export async function guardedAgentCall<R extends AgentWrites>(deps: GuardedCallD
   try {
     result = await deps.call();
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
+    const error = hostErrorCode(e) === "COST_LIMIT" ? COST_LIMIT_STOP : e instanceof Error ? e.message : String(e);
     const usage = usageFromError(e);
     let now: string[] | null;
     try { now = await deps.changedNow(); } catch { now = null; }
