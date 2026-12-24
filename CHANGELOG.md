@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+- Core: a call cut short by the run's cost limit (`COST_LIMIT` from the core) ends the run as "cost ceiling reached during
+  this step", like the limit reached between two steps, not as a failed agent call.
+- Core: `Covered: <path> — none (reason)` from the test writer counts as "no test written", not as a claim that the test
+  file exists.
+- Core: the Test loop's summary counts a step that another step's run finished and the map check confirmed. It said
+  "0 steps done" for a run that had written and passed a test.
+- Core: a finished run tells its host the files its branch changed (read after the ship for a Factory run), or that they
+  are not known.
+- Autotasks: custom tasks have no mode. They run read-only, wait up to 30 minutes and keep their full output for the
+  newest six runs. A row saved in the old Implement mode loads disabled.
+- Autotasks: after a call that did not return (Stop, time-out, lost connection) nothing is reverted, because the changed
+  files may be the user's own; the result names them.
 - Core: the Refactoring loop counts files over 500 lines from the graph's file nodes (`metadata.loc`), not only the old
   `files[]` shape, so `GRAPH.md` lists them and the graph check sees a split. A refactor fails only when it leaves more
   files over 500 lines and more lines over the limit; test and generated files are left out. A graph with no line counts
