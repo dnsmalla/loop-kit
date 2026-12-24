@@ -991,11 +991,11 @@ test("Conform is told which public names the whole run took out of the batch's f
   const r = conformRun((a) => (a.since ? batchOnly : whole));
   await r.deps.runStage(r.apply, []);
   await r.deps.runStage(r.conform, []);
-  assert.match(r.asked.at(-1)[1].body.message, /did not import back there[^]*\nsrc\/mod\.py: RATE\n[^]*import or re-export it there again/);
+  assert.match(r.asked.at(-1)[1].body.message, /took out of a file of the batch[^]*\nsrc\/mod\.py: RATE\n[^]*Put a name back as an import/);
   const quiet = conformRun(batchOnly);
   await quiet.deps.runStage(quiet.apply, []);
   await quiet.deps.runStage(quiet.conform, []);
-  assert.doesNotMatch(quiet.asked.at(-1)[1].body.message, /did not import back there/);
+  assert.doesNotMatch(quiet.asked.at(-1)[1].body.message, /took out of a file of the batch/);
 });
 
 test("Conform may not change code the batch did not touch, and is not paid for when the batch changed no code", async () => {
@@ -1495,6 +1495,24 @@ test("reviewStep clears the verdict file, reviews the step diff since the snapsh
   assert.match(body.message, /Loop goal: ship it/);
   assert.match(body.message, /Output path: \.factory\/reviews\/s1\.md/);
   assert.match(body.message, /\+added line/);
+});
+
+test("the review of a refactor batch is told which public names and signatures went, judged against the branch's start; another step is not", async () => {
+  const head = "diff --git a/src/mod.py b/src/mod.py\n--- a/src/mod.py\n+++ b/src/mod.py\n@@ -1,3 +1 @@\n";
+  const messageFor = async (step) => {
+    const host = async (command, args) => {
+      if (command === "loop_changed_paths") return [];
+      if (command === "loop_worktree_diff") return { text: args.since ? `${head}+x = 1\n` : `${head}-RATE = 85\n-def run(a) -> int:\n+x = 1\n`, truncated: false, files: ["src/mod.py"] };
+      return null;
+    };
+    let message = "";
+    const core = { async request(_path, opts) { message = opts.body.message; return { reply: "approved", resultSubtype: "success", ran: true, changedPaths: [".factory/reviews/s1.md"], createdPaths: [] }; } };
+    await createStageDeps(ctxOf({ host, core, fs: fakeFs({ [verdictPath]: "Verdict: approve\n" }).fs }).ctx, reviewLoop()).reviewStep(step, { tree: "tree123" }, 1);
+    return message;
+  };
+  const told = await messageFor({ ...buildStep, skillId: "skills/refactor-apply" });
+  assert.match(told, /\nsrc\/mod\.py: RATE; run; run\(a\) -> int\n[^]*is a \[high\] finding[^]*is no reason/);
+  assert.doesNotMatch(await messageFor(buildStep), /took out of a file of the batch/);
 });
 
 test("reviewStep skips without calling the agent when the step changed no files", async () => {

@@ -11,7 +11,7 @@ const ts = file("src/a.ts", ["-export const LIMIT = 1;", "-export async function
 const list = (text, paths, truncated = false) => Object.fromEntries(lostNames({ text, truncated }, paths));
 
 test("a definition that left the file and is not imported back is listed; private, inner and re-exported names are not", () => {
-  assert.deepEqual(list(py + ts, ["pkg/planner.py", "src/a.ts"]), { "pkg/planner.py": ["COST_CENTS", "RATE", "helper"], "src/a.ts": ["LIMIT", "Shape", "a", "c"] });
+  assert.deepEqual(list(py + ts, ["pkg/planner.py", "src/a.ts"]), { "pkg/planner.py": ["COST_CENTS", "RATE", "helper", "price(self)", "helper(a)"], "src/a.ts": ["LIMIT", "Shape", "a", "c"] });
 });
 
 test("a Python import from the file's own project that went is listed, also inside a block the hunk starts in; a library's is not", () => {
@@ -22,11 +22,23 @@ test("a Python import from the file's own project that went is listed, also insi
 
 test("a definition below an import block counts, also when git's hunk header still names the closed block", () => {
   const hunk = " from pkg.models import (";
-  assert.deepEqual(list(file("pkg/planner.py", [" ", "-RATES = [", "-    first,", "-]", "-def helper(a):", " "], { hunk }), ["pkg/planner.py"]), { "pkg/planner.py": ["RATES", "helper"] });
+  assert.deepEqual(list(file("pkg/planner.py", [" ", "-RATES = [", "-    first,", "-]", "-def helper(a):", " "], { hunk }), ["pkg/planner.py"]), { "pkg/planner.py": ["RATES", "helper", "helper(a)"] });
   assert.deepEqual(list(file("pkg/planner.py", ["-from pkg.costs import (", "-    Cost,  # (cents)", "-    Fee,", "+    added(", "-)"]), ["pkg/planner.py"]), { "pkg/planner.py": ["Cost", "Fee"] });
   assert.deepEqual(list(file("pkg/planner.py", ["-from pkg.costs import (", "@@ -30,2 +20,1 @@", "-    arg,"]), ["pkg/planner.py"]), {});
   // The added line opens the new side's block; the removed name came from the library.
   assert.deepEqual(list(file("pkg/planner.py", ["-from enum import (", "+from pkg.models import (", "     Kept,", "-    Gone,", " )"]), ["pkg/planner.py"]), {});
+});
+
+test("a Python signature that is defined nowhere any more is listed: gone or changed, not moved, wrapped or private", () => {
+  const old = file("pkg/planner.py", [
+    "-class Codec:", "-    def encode(self, planner: Planner) -> dict[str, Any]:", "-    async def load(self, path):  # slow", "-    def moved(self) -> int:", "-    def _hidden(self):",
+    "-    def __init__(self, cost: Cost) -> None:", "+from pkg.codec import Codec",
+  ]);
+  const fresh = (init) => file("pkg/codec.py", ["+class Codec:", "+    def encode(self, planner: Any) -> dict[str, Any]:", "+    def moved(self) -> int:", `+    def __init__(self, cost: Cost${init}) -> None:`]);
+  const gone = ["encode(self, planner: Planner) -> dict[str, Any]", "load(self, path)"];
+  assert.deepEqual(list(old + fresh(""), ["pkg/planner.py"]), { "pkg/planner.py": gone });
+  assert.deepEqual(list(old + fresh(", rate: int"), ["pkg/planner.py"]), { "pkg/planner.py": [...gone, "__init__(self, cost: Cost) -> None"] });
+  assert.deepEqual(list(old + fresh(""), ["pkg/planner.py"], true), {}, "a cut diff may miss where they went");
 });
 
 test("a name only mentioned in a comment or taken from another module is still lost; CRLF, spaces and other prefixes are read", () => {

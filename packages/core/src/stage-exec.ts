@@ -16,13 +16,12 @@ import { checksOnlyLlmDoc, evaluateArtifact } from "./artifact.ts";
 import { ROADMAP_CONTRACT, checkRoadmap } from "./refactor-areas.ts";
 import { TEST_PLAN_PATH, mergeTestPlan, writeTestPlan } from "./test-plan.ts";
 import { runCodeGraph, type GraphDoc } from "./codegraph.ts";
-import { FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, batchDiffSection, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, lostNamesSection, readsCollectedPlans, readsProjectDocs, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf, writeScopeFor } from "./factory.ts";
+import { FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, batchDiffSection, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, readsCollectedPlans, readsProjectDocs, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf, writeScopeFor } from "./factory.ts";
 import { changesCode, headAndTail, type FindingsEntry, type LoopbackContext } from "./loopback.ts";
 import { lintOf } from "./lint.ts";
 import { decodeWorktreeDiff, type WorktreeDiff } from "./ship-model.ts";
 import { lintBaseline, lintExistingNote, newLintFindings, type LintBaseline } from "./lint-baseline.ts";
 import { importOnlyFiles } from "./import-only.ts";
-import { lostNames } from "./lost-names.ts";
 import { followsRegistry, registrySource, stagePromptText } from "./default-stage.ts";
 import { graphDigest, rulesDigest } from "./graph-digest.ts";
 import { INPUT_PATH_SKILLS, pathInside } from "./input-path.ts";
@@ -33,7 +32,7 @@ import { REGRESSIONS_DIR, faultsRootsFor, runRegression } from "./regression.ts"
 import { capByBudget, type RunnerDeps, type StageOutcome, type StageRunResult } from "./runner.ts";
 import { hasReviewFixes, reviewFixOrder, planWithReviewFixes, planWithoutReviewFixes, reviewTasks } from "./plan-review.ts";
 import { skillNotFoundText } from "./required-skills.ts";
-import { noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
+import { lostSince, noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
 import { appliedStatus, checkSkillResult, isCodePath, outsideBatch, planFiles } from "./step-contract.ts";
 import { AGENT_TRANSPORT_GRACE_MS, changedPathsNow, dirtyBefore, guardProtected, haltOn, normaliseRel, runChangesNow, stopReason, wroteReport } from "./stage-guard.ts";
 import { buildTestMap, cdArg, detectTestStructure, ledgerDiff, parseTestResults, readLedger, writeLedger, writeTestMap, writeTestStructure, type TestStructure } from "./testmap.ts";
@@ -336,10 +335,10 @@ async function treeNow(ctx: StageExecContext): Promise<string | null> {
   return typeof tree === "string" && tree !== "" ? tree : null;
 }
 
-/** What this run's worktree changed since `tree` (without one: since its branch began), or null when that cannot be told. */
-async function diffSince(ctx: StageExecContext, tree?: string): Promise<WorktreeDiff | null> {
-  if (ctx.runId === null) return null;
-  return ctx.host<unknown>("loop_worktree_diff", { runId: ctx.runId, ...(tree ? { since: tree } : {}) }).then(decodeWorktreeDiff, () => null);
+/** What the batch's Apply changed in this run's worktree, or null when that cannot be told. */
+async function batchDiff(ctx: StageExecContext, tree: string | null | undefined): Promise<WorktreeDiff | null> {
+  if (ctx.runId === null || !tree) return null;
+  return ctx.host<unknown>("loop_worktree_diff", { runId: ctx.runId, since: tree }).then(decodeWorktreeDiff, () => null);
 }
 
 async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, halt: HaltState, loopback?: LoopbackContext): Promise<StageRunResult> {
@@ -382,15 +381,11 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   if (scoped) parts.push(`Input path: ${inputPath} (relative to the repository root). Work ONLY on code under this path: every file you plan, cover, move or edit must be inside it. Code outside it may change only by import or reference updates that a move inside it requires.`);
   // Conform fixes only the lines the batch changed (owner decision 2026-12-23), so it gets them; with none there is no call to pay for.
   const beforeConform = s.skillId === "skills/refactor-conform" ? await treeNow(ctx) : null;
-  const batch = beforeConform === null || !halt.applyTree ? null : await diffSince(ctx, halt.applyTree);
+  const batch = beforeConform === null ? null : await batchDiff(ctx, halt.applyTree);
   if (batch && !batch.files.some(isCodePath)) return { ok: true, output: "The batch changed no code, so there was nothing to check against the rules." };
   if (batch) {
     parts.push(batchDiffSection(batch));
-    // Against the branch's start, not the batch's: a later batch may drop the import an earlier one left behind.
-    const whole = await diffSince(ctx);
-    if (!whole || whole.truncated) ctx.log("the whole diff could not be read in full, so Conform may not be told every public name that went");
-    const lost = whole ? lostNames(whole, batch.files) : new Map<string, string[]>();
-    if (lost.size > 0) parts.push(lostNamesSection(lost));
+    parts.push(...await lostSince(ctx, batch.files, "restore"));
   }
   else if (s.skillId === "skills/refactor-conform" && ctx.runId !== null) ctx.log("the batch's changes could not be read, so Conform is not held to them");
   if (s.skillId === "skills/refactor-conform" && halt.conformFailure !== undefined) {
@@ -889,7 +884,7 @@ const PROTECTED_READ_ONLY_NOTE = "Protected files (tests, build and test config,
 /** The read-only note only where the policy acts on protected writes; under warn or off it would be a false claim. */
 const protectedReadOnlyLines = (target: LoopDefinition): string[] => (["revert", "stop"].includes(target.config.protectedPathPolicy) ? [PROTECTED_READ_ONLY_NOTE] : []);
 
-const REFACTOR_REPAIR_NOTE = "This loop only restructures code: keep every public name importable from its file, and every signature and return type, as they are unless the batch's Intent in llm-doc/loop/refactor/REFACTOR.md says otherwise, and follow RULES.md beside it. An import inside a function or only for types still counts towards a cycle.";
+const REFACTOR_REPAIR_NOTE = "This loop only restructures code: keep every public name importable from its file, and every signature and return type, as they are unless the batch's Intent in llm-doc/loop/refactor/REFACTOR.md quotes a rule or goal that asks for the change, and follow RULES.md beside it. An import inside a function or only for types still counts towards a cycle.";
 
 async function repairStage(ctx: StageExecContext, s: LoopStage, output: string, attempt: number, target: LoopDefinition, halt: HaltState, opts?: { review?: boolean; undone?: readonly string[] }): Promise<StageRunResult> {
   // The reason an earlier attempt's protected edit was undone, so this one fixes the source instead of the same file.
