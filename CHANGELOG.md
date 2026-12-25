@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: Refactor apply's batch is read from the reply's last line that starts with `Applied:`. A mention of an older
+  batch could make the loop restore the worktree and remove the applied code.
 - Core: a bracket inside a string no longer cuts a Python signature short in the lost-names list, which hid a dropped
   argument.
 - Core: the lost-names list counts a JS/TS name that lost its `export` as lost, and no longer lists a name that another

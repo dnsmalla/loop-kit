@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkSkillResult } from "../src/step-contract.ts";
+import { appliedStatus, checkSkillResult, markSkipped } from "../src/step-contract.ts";
 
 const PLAN_TODO = "# Refactor plan\n\n### R1 — remove the legacy module (status: todo)\n- Files: legacy.py\n";
 const PLAN_DONE = PLAN_TODO.replace("(status: todo)", "(status: done)");
@@ -251,4 +251,12 @@ test("test-gap-writer: only the example line with placeholders is ignored, where
   const quoted = "I will end with `Covered: T<n> <path> — <behaviours>`.";
   assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: quoted, exists })), "the reply has no 'Covered:' line");
   assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: `${quoted}\nCovered: T2 src/a.py — totals`, exists })), null);
+});
+
+test("refactor-apply: the last line that starts with Applied names the batch, not an earlier mention", async () => {
+  const plan = "### R1 — a (status: skipped)\n### R2 — b (status: done)\n";
+  const reply = "R1 stays skipped (Applied: R1 earlier).\nApplied: R1\n**Applied: R2**";
+  assert.equal(appliedStatus(reply, plan), "done");
+  assert.equal(appliedStatus("R1 stays skipped (Applied: R1 earlier).\nApplied: R2", plan), "done");
+  assert.equal(markSkipped("(Applied: R1)\n- Applied: R2", plan, "n"), "### R1 — a (status: skipped)\n### R2 — b (status: skipped)\n- Note: n\n");
 });

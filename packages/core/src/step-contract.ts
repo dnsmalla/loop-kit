@@ -35,7 +35,8 @@ const COVERED = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_`]*Covered:[*_`]*\s*(?:T\d+\s+)?
 const COVERED_NONE = /Covered:[*_`]*\s*(?:T\d+\s+)?\S+\s+(?:—|–|--?)\s+[*_`]*none[*_`]*\s*(?:[(,.;:]|—|–|--?|$)/i;
 // The prompt's own example, quoted back (`Covered: T<n> <path> — <behaviours>`), is not a result.
 const PLACEHOLDER = /<[a-z][a-z ]*>/i;
-const APPLIED = /Applied:\s*R(\d+)/;
+// At the start of a line, bare, bold, in code or as a list item: a mention inside a sentence is not the result.
+const APPLIED = /^[ \t]*(?:(?:[-*+>]|#+|\d+[.)])[ \t]+)?[*_`]*Applied:[*_`]*\s*R(\d+)/gm;
 const CONFORMED = /Conformed:\s*R\d+/;
 
 const lines = (text: string): string[] => text.split(/\r?\n/);
@@ -71,23 +72,26 @@ async function checkTestWriter(input: SkillResultInput): Promise<string | null> 
   return null;
 }
 
+/** The number of the batch the reply's last `Applied:` line names. */
+const appliedId = (reply: string): string | undefined => [...reply.matchAll(APPLIED)].at(-1)?.[1];
+
 /** The status the plan gives the batch that Apply's reply names, or null when the reply names none or the plan has no such batch. */
 export function appliedStatus(reply: string, plan: string): string | null {
-  const id = APPLIED.exec(reply)?.[1];
+  const id = appliedId(reply);
   const head = id && lines(plan).find((l) => new RegExp(`^###\\s+R${id}\\b`).test(l));
   return head ? /\(status:\s*([^)]*?)\s*\)/.exec(head)?.[1] ?? "no status" : null;
 }
 
 /** The plan with the batch that Apply's reply names set to skipped, and `note` right under its header. */
 export function markSkipped(reply: string, plan: string, note: string): string {
-  const header = new RegExp(`^(###\\s+R${APPLIED.exec(reply)?.[1]}\\b.*\\(status:\\s*)[^)]*(\\).*)$`, "m");
+  const header = new RegExp(`^(###\\s+R${appliedId(reply)}\\b.*\\(status:\\s*)[^)]*(\\).*)$`, "m");
   return plan.replace(header, (_line, start: string, end: string) => `${start}skipped${end}\n- Note: ${note}`);
 }
 
 async function checkApply(input: SkillResultInput): Promise<string | null> {
-  const m = APPLIED.exec(input.reply);
-  if (!m) return "the reply has no 'Applied: R<n>' line";
-  const id = `R${m[1]}`;
+  const number = appliedId(input.reply);
+  if (number === undefined) return "the reply has no 'Applied: R<n>' line";
+  const id = `R${number}`;
   const plan = await input.readPlan();
   if (plan === null) return "the plan file was not written";
   const status = appliedStatus(input.reply, plan);
