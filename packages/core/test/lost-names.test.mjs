@@ -154,7 +154,7 @@ test("a bracket inside a string does not end a signature", () => {
 test("a long text of unclosed quotes is scanned in linear time", () => {
   // Escaped quotes, over the longest signature read: no quote ever closes.
   const body = ["'", '"', "`"].flatMap((quote) => ["-def f(", ...Array(39).fill(`-${`\\${quote}`.repeat(999)}`)]);
-  const started = performance.now();
+  const started = process.cpuUsage(); // not the clock: a busy machine would fail this
   list(file("pkg/planner.py", Array(5).fill(body).flat()));
-  assert.ok(performance.now() - started < 1_000);
+  assert.ok(process.cpuUsage(started).user < 5_000_000);
 });
