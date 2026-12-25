@@ -923,6 +923,26 @@ async function findWorktree(d: RunManagerDeps, runId: string): Promise<WorktreeI
   return rows.find((r) => r?.runId === runId) ?? null;
 }
 
+/**
+ * The provider's newest base commit for an issue's run, or null to stay on the local one. The local clone may be behind,
+ * and a run cut from it opens an MR that already conflicts. The core fetches (the host's git has no credentials) and
+ * proves the repository through the run's own worktree, so the worktree must exist first.
+ */
+async function newestBase(d: RunManagerDeps, run: ManagedRun, info: WorktreeInfo): Promise<string | null> {
+  const { provider, repo } = run.item;
+  if (provider === null || !repo) return null;
+  try {
+    const base = await d.host<string | null>("loop_repo_branch", { runId: info.runId });
+    if (!base) return null;
+    const r = await d.core.request<{ base?: unknown; commit?: unknown }>("/kb/loop/sync-base", { method: "POST", body: { worktree: info.worktree, branch: info.branch, provider, repo, base }, timeoutMs: 90_000 });
+    if (typeof r?.commit !== "string" || typeof r.base !== "string") throw new Error("no answer");
+    return r.commit === info.baseCommit ? null : r.base;
+  } catch {
+    appendLog(run, "The newest base branch could not be fetched, so this run starts from your local copy of it; its MR may conflict.");
+    return null;
+  }
+}
+
 /** Cuts a new worktree for the run: the mapped clone for an issue, else the work root. Logs the base commit. */
 async function prepareWorktree(d: RunManagerDeps, run: ManagedRun): Promise<WorktreeInfo> {
   const workRoot = await d.host<string>("loop_work_root").catch(() => null);
@@ -936,10 +956,14 @@ async function prepareWorktree(d: RunManagerDeps, run: ManagedRun): Promise<Work
   } else {
     repoRel = repoRelFor(repo, run.live.projectRoot, workRoot);
   }
-  const info = await d.host<WorktreeInfo>("loop_worktree_prepare", {
-    repoRel, runId: run.live.runId, base: null,
-    task: taskMarkdown({ source: run.item.source, id: run.item.id, title: run.item.title, body: run.item.body, repo: run.item.repo }),
-  });
+  const task = taskMarkdown({ source: run.item.source, id: run.item.id, title: run.item.title, body: run.item.body, repo: run.item.repo });
+  const cut = (base: string | null) => d.host<WorktreeInfo>("loop_worktree_prepare", { repoRel, runId: run.live.runId, base, task });
+  let info = await cut(null);
+  const newest = await newestBase(d, run, info);
+  if (newest !== null && !run.cancelled) {
+    await d.host("loop_worktree_remove", { runId: run.live.runId });
+    info = await cut(newest);
+  }
   appendLog(run, `started from ${info.baseCommit.slice(0, 7)}`);
   return info;
 }
