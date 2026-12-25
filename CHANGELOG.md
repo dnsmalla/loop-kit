@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: a bracket inside a string no longer cuts a Python signature short in the lost-names list, which hid a dropped
+  argument.
 - Core: the lost-names list counts a JS/TS name that lost its `export` as lost, and no longer lists a name that another
   definition on an unchanged line still holds.
 - Core: a call cut short by the run's cost limit (`COST_LIMIT` from the core) ends the run as "cost ceiling reached during

@@ -146,3 +146,7 @@ test("a second definition that stays as a context line keeps the name; in JS/TS 
   assert.deepEqual(list(file("src/b.ts", ["-export type X = 1;", " export const X = 1;"])), {});
   assert.deepEqual(list(file("src/b.ts", ["-export type X = 1;", " const X = 1;"])), { "src/b.ts": ["X"] });
 });
+
+test("a bracket inside a string does not end a signature", () => {
+  assert.deepEqual(list(file("pkg/planner.py", ["-def f(a, s=')', z=2):", "+def f(a, s=')'):"])), { "pkg/planner.py": ["f(a, s=')', z=2)"] });
+});

@@ -18,6 +18,7 @@ const JS_LIST_ENTRY = /^(?:type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?$/; // group 2 
 // A JS/TS top-level declaration with no `export`, and `export default NAME`.
 const JS_LOCAL = /^\+(?:declare\s+|abstract\s+|async\s+)*(?:function\b\s*\*?|(?:class|const|let|var|interface|type|enum)\s)\s*([\w$]+)/;
 const JS_DEFAULT = /^.export\s+default\s+([\w$]+)\s*;?\s*$/;
+const STRING = /'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g;
 const PY_DECORATOR = /^.\s*@\w/; // a hunk header is `@@ …`, which has no word after its second @
 const PY_KIND = /^.\s*@(property|staticmethod|classmethod)(?![\w.])/;
 const MAX_LINE_CHARS = 2_000; // a longer line is generated, and would make the patterns slow
@@ -82,10 +83,11 @@ function scriptNames(lines: readonly string[], side: "-" | "+"): string[] {
 
 /** The signature `text` starts with: up to the bracket that closes its arguments, plus a return type. */
 function signatureAt(text: string): string {
+  const bare = text.replace(STRING, (string) => "_".repeat(string.length)); // a bracket in a string closes nothing
   let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === "(") depth += 1;
-    else if (text[i] === ")" && (depth -= 1) === 0) return text.slice(0, i + 1) + (/^\s*->[^:]*/.exec(text.slice(i + 1))?.[0] ?? "");
+    if (bare[i] === "(") depth += 1;
+    else if (bare[i] === ")" && (depth -= 1) === 0) return text.slice(0, i + 1) + (/^\s*->[^:]*/.exec(text.slice(i + 1))?.[0] ?? "");
   }
   return text.split(/:\s*\n/)[0]; // the hunk ends inside it
 }
