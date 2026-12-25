@@ -17,7 +17,7 @@ import { copyReadiness } from "./readiness-copy.ts";
 import { LINK_LOST_SUMMARY, readPending, takeInterrupted, writePending, type PendingRecord } from "./pending-records.ts";
 import { LOOPBACK_STOPPED_CODE, loopbackRecord } from "./loopback.ts";
 import { runNativeLoop, runStatusCode, stepReviewNoteFor, type LoopRunOutcome, type ProgressEvent as RunProgressEvent } from "./runner.ts";
-import { autoShipKind, holdsForHuman, type AutoShipKind } from "./ship-model.ts";
+import { autoShipKind, fileStats, holdsForHuman, type AutoShipKind } from "./ship-model.ts";
 import { postSignal, runSignalPayload } from "./improve/signals.ts";
 import { suggestRegressionChecks } from "./regression-proposals.ts";
 import { createModelTracker } from "./step-model.ts";
@@ -988,13 +988,14 @@ async function saveRecord(d: RunManagerDeps, run: ManagedRun, fs: FsApi, f: Fini
   const { live, item } = run;
   const ended = d.now();
   const changedPaths = await d.host<string[]>("loop_changed_paths", { runId: live.runId }).catch(() => [] as string[]);
-  const diff = await d.host<{ files?: unknown; truncated?: unknown; patchId?: unknown; additions?: unknown; deletions?: unknown } | null>("loop_worktree_diff", { runId: live.runId }).catch(() => null);
+  const diff = await d.host<{ text?: unknown; files?: unknown; truncated?: unknown; patchId?: unknown; additions?: unknown; deletions?: unknown } | null>("loop_worktree_diff", { runId: live.runId }).catch(() => null);
   const diffSummary = {
     files: Array.isArray(diff?.files) ? diff.files.filter((p): p is string => typeof p === "string") : [],
     truncated: diff?.truncated === true,
     patchId: typeof diff?.patchId === "string" ? diff.patchId : null,
     additions: typeof diff?.additions === "number" ? diff.additions : null,
     deletions: typeof diff?.deletions === "number" ? diff.deletions : null,
+    stats: typeof diff?.text === "string" ? fileStats(diff.text) : [],
   };
   // factoryRunId + factoryMode: the Factory board finds a card's last run through these two fields in BOTH the month
   // index line and the record.

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildRunEntryAndRecord, changedSinceBase, finishLoopRun } from "../src/run-finish.ts";
+import { fileStats } from "../src/ship-model.ts";
 import { factoryLoop, initialProjectStore } from "../src/templates.ts";
 
 const store = initialProjectStore("npm test");
@@ -271,4 +272,19 @@ test("a run held for review reports awaitingReview to its listener; a shipped ru
   assert.equal(held.statusSummary, buildRunEntryAndRecord(input({ loop: humanLoop, end: "hold", heldReason: "human" })).entry.statusSummary, "listeners get the record text");
   const shipped = await finishLoopRun(harness().deps, finishInput());
   assert.equal(shipped.awaitingReview, false);
+});
+
+test("the record keeps the lines added and removed per file, for when the worktree is gone", async () => {
+  const text = [
+    "diff --git a/src/a.ts b/src/a.ts", "index 1..2 100644", "--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1,2 +1,2 @@", " same", "--- a dashed line that was removed", "+new",
+    "diff --git a/new.md b/new.md", "new file mode 100644", "--- /dev/null", "+++ b/new.md", "@@ -0,0 +1 @@", "+hi",
+    "diff --git a/gone.md b/gone.md", "deleted file mode 100644", "--- a/gone.md", "+++ /dev/null", "@@ -1 +0,0 @@", "-bye",
+    "diff --git a/p.png b/p.png", "Binary files a/p.png and b/p.png differ", "",
+  ].join("\n");
+  const stats = [
+    { path: "src/a.ts", status: "changed", added: 1, removed: 1 }, { path: "new.md", status: "new", added: 1, removed: 0 },
+    { path: "gone.md", status: "removed", added: 0, removed: 1 }, { path: "p.png", status: "changed", added: 0, removed: 0 },
+  ];
+  assert.deepEqual(fileStats(text), stats);
+  assert.deepEqual(fileStats(""), []);
 });

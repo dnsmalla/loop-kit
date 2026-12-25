@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: a run's record keeps the lines added and removed per file (`diffSummary.stats`), so a report can show before
+  and after when the worktree is gone.
 - Core: a Factory run for an issue starts from the provider's newest base branch, not from the local clone, which may be
   behind. A run cut from an old clone opened an MR that already conflicted, and each automatic redo did the same.
 - Core: Refactor apply's batch is read from the reply's last line that starts with `Applied:`. A mention of an older

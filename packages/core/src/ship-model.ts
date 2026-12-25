@@ -235,6 +235,21 @@ export function splitDiffByFile(text: string): DiffFile[] {
   return files;
 }
 
+/** One file of a run's change, for the run record: the worktree and its diff are gone later. */
+export interface FileStat { path: string; status: "new" | "removed" | "renamed" | "changed"; added: number; removed: number }
+
+/** Lines added and removed per file of a `git diff` text. A binary file has 0 and 0. */
+export function fileStats(text: string): FileStat[] {
+  return splitDiffByFile(text).filter((f) => f.path !== "(changes)").map(({ path, lines }) => {
+    const at = lines.findIndex((l) => l.startsWith("@@"));
+    const head = at < 0 ? lines : lines.slice(0, at);
+    const body = at < 0 ? [] : lines.slice(at);
+    const has = (start: string): boolean => head.some((l) => l.startsWith(start));
+    const status = has("new file mode") ? "new" : has("deleted file mode") ? "removed" : has("rename from ") ? "renamed" : "changed";
+    return { path, status, added: body.filter((l) => l.startsWith("+")).length, removed: body.filter((l) => l.startsWith("-")).length };
+  });
+}
+
 /** `loop_worktree_status` (host): what Discard would delete locally, and whether HEAD is already pushed. */
 export interface WorktreeStatus { changedFiles: number; localCommits: number; pushed: boolean }
 

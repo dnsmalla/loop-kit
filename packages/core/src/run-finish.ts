@@ -9,10 +9,10 @@ import { reviewModeOf, stepReviewRecords } from "./review.ts";
 import { endWorktreeRun } from "./run-end.ts";
 import type { FinishedRunShip } from "./types/run.ts";
 import { runStatusCode, stepReviewNoteFor, type LoopRunOutcome } from "./runner.ts";
-import { decodeWorktreeDiff, type WorktreeDiff } from "./ship-model.ts";
+import { decodeWorktreeDiff, fileStats, type FileStat, type WorktreeDiff } from "./ship-model.ts";
 import { heldFields, runChanged, runEndAction, type HeldReason, type RunEnd, type RunInfo } from "./worktree-run.ts";
 
-export type RunDiffSummary = { files: string[]; truncated: boolean; patchId: string | null; additions: number; deletions: number };
+export type RunDiffSummary = { files: string[]; truncated: boolean; patchId: string | null; additions: number; deletions: number; stats?: FileStat[] };
 
 export interface RunRecordInput {
   id: string;
@@ -128,7 +128,7 @@ export async function finishLoopRun(d: FinishDeps, i: FinishInput): Promise<Fini
   const worktreeDiff = activeRun
     ? await d.host<unknown>("loop_worktree_diff", { runId: activeRun.runId }).then(decodeWorktreeDiff).catch(() => null)
     : null;
-  const diffSummary = worktreeDiff ? { files: worktreeDiff.files, truncated: worktreeDiff.truncated, patchId: worktreeDiff.patchId || null, additions: worktreeDiff.additions, deletions: worktreeDiff.deletions } : null;
+  const diffSummary = worktreeDiff ? { files: worktreeDiff.files, truncated: worktreeDiff.truncated, patchId: worktreeDiff.patchId || null, additions: worktreeDiff.additions, deletions: worktreeDiff.deletions, stats: fileStats(worktreeDiff.text) } : null;
   const changedFiles = activeRun ? worktreeDiff?.files ?? null : null;
   const factsOf = (shipLine: string, branch: string | null): LoopRunFacts => ({ changedFiles, branch, shipLine });
   // One end-of-run rule for every loop but the Factory (which has its own board): a passed run with changes opens its
