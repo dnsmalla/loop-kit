@@ -130,3 +130,19 @@ test("a Python method that gains or loses @property, @staticmethod or @classmeth
   assert.deepEqual(list(file("pkg/planner.py", [" class Planner:", "-    @property", "-    def _hidden(self):"])), {}, "a private method");
   assert.deepEqual(list(file("pkg/planner.py", ["-class Planner:", "-    @property", "-    def total(self) -> int:", "+from pkg.core import Planner"]) + file("pkg/core.py", ["+class Planner:", "+    @property", "+    def total(self) -> int:"])), {}, "the decorator moved with the method");
 });
+
+test("a JS/TS name that lost its export is lost, however the file still uses it; a move and another export keep it", () => {
+  const names = (...body) => list(file("src/b.ts", body))["src/b.ts"];
+  assert.deepEqual(names("-export function f() {}", "+function f() {}", "+f();"), ["f"]);
+  assert.deepEqual(names("-export const x = 1;", "+const x = 1;"), ["x"]);
+  assert.equal(names("-export function f() {}", " const y = 1;", "+export function f() {}"), undefined);
+  assert.equal(names("-export function f() {}", "+function f() {}", "+export { f };"), undefined);
+  assert.equal(names("-export function f() {}", "+function f() {}", "+export default f;"), undefined);
+  assert.equal(names("-export function f() {}", "+function f() {}", "+export {", "+  f,", "+};"), undefined);
+});
+
+test("a second definition that stays as a context line keeps the name; in JS/TS only an exported one", () => {
+  assert.deepEqual(list(file("pkg/planner.py", [" LIMIT = 1", "-LIMIT = 2"])), {});
+  assert.deepEqual(list(file("src/b.ts", ["-export type X = 1;", " export const X = 1;"])), {});
+  assert.deepEqual(list(file("src/b.ts", ["-export type X = 1;", " const X = 1;"])), { "src/b.ts": ["X"] });
+});

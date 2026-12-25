@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: the lost-names list counts a JS/TS name that lost its `export` as lost, and no longer lists a name that another
+  definition on an unchanged line still holds.
 - Core: a call cut short by the run's cost limit (`COST_LIMIT` from the core) ends the run as "cost ceiling reached during
   this step", like the limit reached between two steps, not as a failed agent call.
 - Core: `Covered: <path> — none (reason)` from the test writer counts as "no test written", not as a claim that the test

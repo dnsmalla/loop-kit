@@ -15,6 +15,9 @@ const PY_FUNCTION = /^(\s*)(async\s+)?def\s+(([A-Za-z]\w*|__\w+__)\()/;
 const JS_DEFINITION = /^export\s+(?:default\s+|declare\s+|abstract\s+|async\s+)*(?:function\s*\*?|class|const|let|var|interface|type|enum)\s+([\w$]+)/;
 const JS_LIST_START = /^export\s+(?:type\s+)?\{/;
 const JS_LIST_ENTRY = /^(?:type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?$/; // group 2 is the exported name after `as`
+// A JS/TS top-level declaration with no `export`, and `export default NAME`.
+const JS_LOCAL = /^\+(?:declare\s+|abstract\s+|async\s+)*(?:function\b\s*\*?|(?:class|const|let|var|interface|type|enum)\s)\s*([\w$]+)/;
+const JS_DEFAULT = /^.export\s+default\s+([\w$]+)\s*;?\s*$/;
 const PY_DECORATOR = /^.\s*@\w/; // a hunk header is `@@ …`, which has no word after its second @
 const PY_KIND = /^.\s*@(property|staticmethod|classmethod)(?![\w.])/;
 const MAX_LINE_CHARS = 2_000; // a longer line is generated, and would make the patterns slow
@@ -50,13 +53,14 @@ function pythonNames(lines: readonly string[], path: string): string[] {
   return names.filter((name) => /^[A-Za-z]\w*$/.test(name));
 }
 
-/** The public names the removed lines of one JS/TS file export, including those of an `export { … }` list over several lines. */
-function scriptNames(lines: readonly string[]): string[] {
+/** The names one side of a JS/TS file's hunks exports (removed lines, or added and unchanged ones), also from an `export { … }` list over several lines. */
+function scriptNames(lines: readonly string[], side: "-" | "+"): string[] {
   const names: string[] = [];
   let list = false; // inside an `export {` list that began on an earlier old line
   for (const line of lines) {
-    if (line.startsWith("+")) continue;
+    if (line.startsWith(side === "-" ? "+" : "-")) continue;
     const isHunk = line.startsWith("@@");
+    const wanted = side === "-" ? line.startsWith("-") : !isHunk;
     const text = (isHunk ? line.replace(/^@@.*?@@ ?/, "") : line.slice(1)).replace(/\/\/.*$/, "");
     const opened = JS_LIST_START.exec(text); // a hunk header may name a list that has already closed: the check below then ends it
     const body = opened ? text.slice(opened[0].length) : text;
@@ -64,14 +68,14 @@ function scriptNames(lines: readonly string[]): string[] {
     const entries = (close < 0 ? body : body.slice(0, close)).split(",").map((part) => part.trim());
     if ((list || opened) && entries.every((entry) => entry === "" || JS_LIST_ENTRY.test(entry))) {
       list = close < 0;
-      for (const entry of line.startsWith("-") ? entries : []) {
+      for (const entry of wanted ? entries : []) {
         const match = JS_LIST_ENTRY.exec(entry);
         if (match) names.push(match[2] ?? match[1]);
       }
       continue;
     }
     list = false;
-    if (line.startsWith("-")) names.push(...(JS_DEFINITION.exec(text)?.slice(1) ?? []));
+    if (wanted) names.push(...(JS_DEFINITION.exec(text)?.slice(1) ?? []));
   }
   return names;
 }
@@ -149,11 +153,18 @@ function lossesOf(diff: Diff): Map<string, Losses> {
   const shown = (side: "+" | "-"): Signature[] => diff.truncated ? [] : files.flatMap((file) => file.isPython ? signatures(file.lines, side) : []);
   const gone = new Set(goneFrom(shown("-"), shown("+")).map((signature) => signature.shown));
   return new Map(files.map(({ path, isPython, lines }) => {
-    const names = isPython ? pythonNames(lines, path) : /\.[cm]?[jt]sx?$/.test(path) ? scriptNames(lines) : [];
+    const isScript = /\.[cm]?[jt]sx?$/.test(path);
+    const names = isPython ? pythonNames(lines, path) : isScript ? scriptNames(lines, "-") : [];
     // A comment or `module.NAME` does not keep the name in this file.
     const added = lines.filter((line) => line.startsWith("+")).map((line) => line.replace(/(?:#|\/\/).*$/, ""));
     const still = new Set(added.join("\n").match(/(?<![\w$.])[\w$]+/g));
-    return [path, { names: [...new Set(names)].filter((name) => !still.has(name)), signatures: isPython ? signatures(lines, "-").filter(({ shown }) => gone.has(shown)) : [] }];
+    // In JS/TS a declaration that is not exported does not keep a public name.
+    if (isScript) for (const line of lines) still.delete(JS_LOCAL.exec(line)?.[1] ?? "");
+    // What the new side still exports, or (Python) still defines on an unchanged line.
+    const kept = new Set(isScript
+      ? [...scriptNames(lines, "+"), ...lines.filter((line) => !line.startsWith("-")).map((line) => JS_DEFAULT.exec(line)?.[1])]
+      : lines.filter((line) => line.startsWith(" ")).map((line) => PY_DEFINITION.exec(line.slice(1))).map((match) => match?.[1] ?? match?.[2]));
+    return [path, { names: [...new Set(names)].filter((name) => !still.has(name) && !kept.has(name)), signatures: isPython ? signatures(lines, "-").filter(({ shown }) => gone.has(shown)) : [] }];
   }));
 }
 
