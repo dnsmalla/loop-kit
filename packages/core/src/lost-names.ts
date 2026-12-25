@@ -18,7 +18,8 @@ const JS_LIST_ENTRY = /^(?:type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?$/; // group 2 
 // A JS/TS top-level declaration with no `export`, and `export default NAME`.
 const JS_LOCAL = /^\+(?:declare\s+|abstract\s+|async\s+)*(?:function\b\s*\*?|(?:class|const|let|var|interface|type|enum)\s)\s*([\w$]+)/;
 const JS_DEFAULT = /^.export\s+default\s+([\w$]+)\s*;?\s*$/;
-const STRING = /'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g;
+// The closing quote is optional: a required one makes text with many unclosed quotes quadratic.
+const STRING = /'(?:\\.|[^'\\\n])*'?|"(?:\\.|[^"\\\n])*"?|`(?:\\.|[^`\\])*`?/g;
 const PY_DECORATOR = /^.\s*@\w/; // a hunk header is `@@ …`, which has no word after its second @
 const PY_KIND = /^.\s*@(property|staticmethod|classmethod)(?![\w.])/;
 const MAX_LINE_CHARS = 2_000; // a longer line is generated, and would make the patterns slow

@@ -150,3 +150,11 @@ test("a second definition that stays as a context line keeps the name; in JS/TS 
 test("a bracket inside a string does not end a signature", () => {
   assert.deepEqual(list(file("pkg/planner.py", ["-def f(a, s=')', z=2):", "+def f(a, s=')'):"])), { "pkg/planner.py": ["f(a, s=')', z=2)"] });
 });
+
+test("a long text of unclosed quotes is scanned in linear time", () => {
+  // Escaped quotes, over the longest signature read: no quote ever closes.
+  const body = ["'", '"', "`"].flatMap((quote) => ["-def f(", ...Array(39).fill(`-${`\\${quote}`.repeat(999)}`)]);
+  const started = performance.now();
+  list(file("pkg/planner.py", Array(5).fill(body).flat()));
+  assert.ok(performance.now() - started < 1_000);
+});
