@@ -239,7 +239,8 @@ export async function evaluateArtifact(fs: ArtifactFs, check: ArtifactCheck, sta
           if (!path.includes("/")) continue;
           const rel = path.replace(/^(\.\/)+/, "");
           const target = roots.repoPrefix ? `${roots.repoPrefix}/${rel}` : rel;
-          if (!(await exists(fs, target))) failures.push(`${file}: citation does not resolve: \`${raw}\``);
+          // A page may cite a folder (`tests/golden/`): it resolves when that folder holds something.
+          if (!(await exists(fs, target)) && !(await fs.list(trimPath(target)).then((l) => l.entries.length > 0, () => false))) failures.push(`${file}: citation does not resolve: \`${raw}\``);
         }
       }
     }

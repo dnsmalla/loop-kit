@@ -200,3 +200,9 @@ test("only a check whose every output is under llm-doc/ confines its repair ther
   assert.equal(checksOnlyLlmDoc({ ...step, check: { requiredPaths: ["src/a.py"] } }, stages), false);
   assert.equal(checksOnlyLlmDoc({ ...step, kind: "shellCommand" }, stages), false);
 });
+
+test("a cited folder resolves when it is there, and is reported when it is not", async () => {
+  const fs = hostFs({ "docs/a.md": "see `tests/golden/`, `tests/golden` and `tests/none/`\n", "tests/golden/report.txt": "x" });
+  const r = await evaluateArtifact(fs, { citationGlobs: ["docs/**/*.md"] }, [], ROOTS);
+  assert.deepEqual(r.failures, ["docs/a.md: citation does not resolve: `tests/none/`"]);
+});
