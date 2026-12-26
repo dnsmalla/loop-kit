@@ -100,6 +100,8 @@ export interface HaltState {
   baselineTree?: string | null;
   /** Refactoring only: the worktree tree before the batch's Apply first ran; Conform may fix only what changed since. */
   applyTree?: string | null;
+  /** Refactoring only: the batch Apply first ran on, so Apply after its repair does not take the next one. */
+  applyBatch?: string;
   /** Refactoring only: why the batch's last Conform failed, told to the next try once. */
   conformFailure?: string;
   /** The files each move stage's batch named when it first ran, so a loopback round keeps that scope. */
@@ -341,7 +343,7 @@ async function batchDiff(ctx: StageExecContext, tree: string | null | undefined)
   return ctx.host<unknown>("loop_worktree_diff", { runId: ctx.runId, since: tree }).then(decodeWorktreeDiff, () => null);
 }
 
-async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, halt: HaltState, loopback?: LoopbackContext): Promise<StageRunResult> {
+async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, halt: HaltState, loopback?: LoopbackContext, redoBatch?: string): Promise<StageRunResult> {
   if (!s.skillId) return { ok: false, output: "This skill stage has no skill id." };
   const report = factoryReportPath(s);
   if (report) {
@@ -360,6 +362,8 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   const parts = reviewFix ? reviewFixOrder(s.prompt) : [stagePromptText(s, registrySource(s))?.trim() || `Run the ${s.name} skill for this loop.`];
   const lessons = addendumSection(s);
   if (lessons) parts.push(lessons);
+  // The plan already marks the batch done, so "the first todo batch" would be the next one, with this one never tested alone.
+  if (redoBatch) parts.push(`Batch ${redoBatch} was applied, its step failed and was repaired, and the plan already marks it done. For this run it is the batch to work on, not the first todo batch: check its files, finish only what is missing, start no other batch, and end with \`Applied: ${redoBatch}\`.`);
   if (target.goal) parts.push(`Loop goal: ${target.goal}`);
   if (target.acceptanceCriteria) parts.push(`Acceptance criteria: ${target.acceptanceCriteria}`);
   parts.push(...runCommandLines(ctx.runCommand));
@@ -424,7 +428,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   const moves = ctx.runId !== null && !isFactoryLoop(target) && s.skillId !== null && REFACTOR_MOVE_SKILLS.has(s.skillId);
   // A loopback round fixes the batch that already ran: Apply marked it done, so re-reading "the first todo batch" would
   // name the NEXT batch's files. The scope of the round that first ran is kept instead.
-  const remembered = loopback ? halt.plannedByStage?.get(s.id) : undefined;
+  const remembered = loopback || redoBatch ? halt.plannedByStage?.get(s.id) : undefined;
   const plannedFiles = remembered ?? (moves ? await batchFileList(ctx, s.skillId === "skills/refactor-apply" ? "todo" : "done") : []);
   if (moves && remembered === undefined) (halt.plannedByStage ??= new Map()).set(s.id, plannedFiles);
   // These steps also read the project's llm-doc/ (a split layout keeps it outside the run root). A plan step works without
@@ -504,7 +508,9 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   if (report && !wroteReport(g.result, report)) {
     return { ok: false, output: `the report was not written: ${report}. The stage failed instead of reading an older report.`, ...costOfAgentCall(g.result) };
   }
-  const written = [...(g.result.changedPaths ?? []), ...(g.result.createdPaths ?? [])];
+  // A batch checked again is judged by everything it changed, not only by what this call added to it.
+  const earlier = redoBatch ? (await batchDiff(ctx, halt.applyTree))?.files ?? [] : [];
+  const written = [...new Set([...earlier, ...(g.result.changedPaths ?? []), ...(g.result.createdPaths ?? [])])];
   const reply = g.result.reply ?? "";
   // Undone here, not left to a repair: the next try measures the batch again and would take a stray edit for the batch's own.
   const stray = batch ? outsideBatch(batch.files, written) : [];
@@ -522,7 +528,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   const problem = await checkSkillResult({
     skillId: s.skillId,
     reply,
-    changedPaths: g.result.changedPaths ?? [],
+    changedPaths: redoBatch ? written : g.result.changedPaths ?? [],
     createdPaths: g.result.createdPaths ?? [],
     structured: followsRegistry(s),
     readPlan: () => readPlanText(ctx),
@@ -843,6 +849,9 @@ export async function runOneStage(ctx: StageExecContext, s: LoopStage, target: L
     if (s.skillId === "skills/refactor-apply" && !prior.some((o) => o.stage.id === s.id)) {
       halt.applyTree = await treeNow(ctx);
       halt.conformFailure = undefined;
+      halt.applyBatch = /^### (R\d+)\b.*\(status:\s*todo\)/m.exec(await readPlanText(ctx) ?? "")?.[1];
+    } else if (s.skillId === "skills/refactor-apply" && !loopback && halt.applyBatch !== undefined && appliedStatus(`Applied: ${halt.applyBatch}`, await readPlanText(ctx) ?? "") === "done") {
+      return runSkill(ctx, s, target, halt, loopback, halt.applyBatch);
     }
     return runSkill(ctx, s, target, halt, loopback);
   }

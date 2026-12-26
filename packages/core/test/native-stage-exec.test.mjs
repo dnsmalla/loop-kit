@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { initialProjectStore } from "../src/templates.ts";
 import { createStageDeps, createdPytestInisWithoutCompetingConfig } from "../src/stage-exec.ts";
 import { runNativeLoop } from "../src/runner.ts";
 import { DEFAULT_LOOP_SPECS } from "../src/defaults.ts";
@@ -2471,4 +2472,36 @@ test("split layout: the plan steps may read the project's llm-doc and are told w
   assert.equal((await run({}, { fs: fakeFs().fs })).extraRoots, undefined, "the core refuses the root of a folder with no system/project.json");
   // Without a write scope the extra root would be writable, so it is not given.
   assert.equal((await run({ outputPath: "docs/PLAN.md" })).extraRoots, undefined);
+});
+
+/** Apply fails once although it marked R1 done (its reply names no batch), then runs again after the repair. */
+async function applyTwice({ inputPath = "", files = ["src/a.py"] } = {}) {
+  let plan = "# Plan\n\n### R1 Move a (status: todo)\n- Files: src/a.py\n\n### R2 Move b (status: todo)\n- Files: src/b.py\n";
+  const fs = { async read(p) { if (!p.endsWith("REFACTOR.md")) throw Object.assign(new Error("missing"), { code: "not_found" }); return { status: "ok", text: plan }; } };
+  const apply = initialProjectStore("npm test").loops.find((l) => l.defaultKey === "refactor").config.stages.find((s) => s.skillId === "skills/refactor-apply");
+  const sent = [];
+  const core = { async request(_p, o) {
+    sent.push(o.body.message);
+    if (sent.length === 1) plan = plan.replace("(status: todo)", "(status: done)");
+    return { ran: true, resultSubtype: "success", reply: sent.length === 1 ? "Moved the module." : "Applied: R1", changedPaths: sent.length === 1 ? files : [], createdPaths: [] };
+  } };
+  const { host } = fakeHost({ loop_worktree_checkpoint: "tree1", loop_worktree_diff: { text: bodyDiff(files[0]), truncated: false, files } });
+  const deps = createStageDeps(ctxOf({ host, core, fs, runId: "r1", runRoot: "/p/system/loop-worktrees/r1" }).ctx, { ...loopOf([apply]), defaultKey: "refactor", inputPath });
+  const first = await deps.runStage(apply, []);
+  const second = await deps.runStage(apply, [{ stage: apply, ok: false, output: first.output }]);
+  return { first, second, sent };
+}
+
+test("Apply that runs again after its repair stays on its own batch and does not start the next one", async () => {
+  const { first, second, sent } = await applyTwice();
+  assert.equal(first.ok, false);
+  assert.doesNotMatch(sent[0], /start no other batch/);
+  assert.match(sent[1], /^Batch R1 was applied, .* start no other batch, and end with `Applied: R1`\.$/m);
+  assert.equal(second.ok, true, `the batch's earlier changes count: ${second.output}`);
+});
+
+test("Apply that runs again is still judged by what its first try changed outside the input path", async () => {
+  const { second } = await applyTwice({ inputPath: "src/billing", files: ["src/other/x.py"] });
+  assert.equal(second.ok, false);
+  assert.match(second.output, /Apply changed src\/other\/x\.py, which is outside the input path/);
 });
