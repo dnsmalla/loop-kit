@@ -6,11 +6,11 @@ import { loopRunsInWorktree } from "./worktree-run.ts";
 import { decodeProjectStore, encodeProjectStore, type LoopProjectStore } from "./model.ts";
 import { processDef, procOf } from "./processes.ts";
 import { beforeLearnedWrite, createSelfImprovementFolder, decodeLessons, encodeLessons, LESSONS_FILE, lessonsOf, overlayLessons, withoutLessons, type LessonEntry } from "./lessons.ts";
-import { hostErrorCode } from "./kit/host-error.ts";
+import { ensureDir, hostErrorCode } from "./kit/host-error.ts";
 
 export const LOOP_FILE = "system/loop.json";
 
-/** `create` makes system/self-improvement/ the first time a lesson is saved; without it that save needs the folder. */
+/** `create` makes system/ and system/self-improvement/ on the first save in them; without it the folders must exist. */
 export type LoopFs = Pick<FsApi, "read" | "write"> & Partial<Pick<FsApi, "create">>;
 
 export type LoopLoad =
@@ -89,6 +89,8 @@ async function readLessons(fs: LoopFs): Promise<LessonsRead> {
  */
 export async function saveLoops(fs: LoopFs, store: LoopProjectStore, expectedHash: string | null, path = LOOP_FILE): Promise<{ hash: string }> {
   const expected = splitHash(expectedHash);
+  // A code repository opened as a project has no system/ folder yet, and the host refuses a file whose folder is missing.
+  if (expected.loop === null && fs.create) await ensureDir({ create: fs.create }, path.split("/").slice(0, -1).join("/"));
   let lessonsHash: string | null = null;
   if (path === LOOP_FILE) {
     const current = await readLessons(fs);

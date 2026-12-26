@@ -12,7 +12,7 @@ const LESSONS = "system/self-improvement/lessons.json";
 /** A tiny in-memory project fs with hashes; the folder must be created before a file in it can be. */
 function memFs(files = {}) {
   const map = new Map(Object.entries(files));
-  const dirs = new Set(["system", ...[...map.keys()].map((k) => k.slice(0, k.lastIndexOf("/")))]);
+  const dirs = new Set([...[...map.keys()].map((k) => k.slice(0, k.lastIndexOf("/")))]);
   let n = 0;
   const hashes = new Map([...map.keys()].map((k) => [k, `h${n++}`]));
   const fs = {
@@ -52,6 +52,13 @@ test("an old loop.json's lessons are moved into lessons.json on load and loop.js
   // The returned hash is loop.json's new one, so the next save does not conflict.
   r.store.loops[0].name = "renamed";
   await saveLoops(fs, r.store, r.hash);
+});
+
+test("the first save in a project without a system/ folder makes the folder", async () => {
+  const { fs, map } = memFs();
+  const { hash } = await saveLoops(fs, initialProjectStore(), null);
+  assert.ok(map.has(LOOP));
+  await saveLoops(fs, (await loadLoops(fs)).store, hash);
 });
 
 test("lessons.json wins over loop.json, and a save writes nothing when the lessons did not change", async () => {
