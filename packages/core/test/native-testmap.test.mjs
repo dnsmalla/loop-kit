@@ -320,7 +320,7 @@ test("walkFiles counts only the files the keep predicate accepts, and reports a 
 
 test("a walk that stops at the limit is in the test map's notes", async () => {
   const tests = Array.from({ length: m.WALK_LIMIT + 1 }, (_, i) => ({ name: `test_${i}.py`, path: `tests/test_${i}.py`, kind: "file" }));
-  const fs = wideFs({ tests, "": [] });
+  const fs = wideFs({ tests, "": [{ name: "tests", path: "tests", kind: "dir" }] });
   const structure = { generatedAt: "", status: "ok", notes: [], roots: [{ packageDir: "", testDir: "tests", runner: "pytest", command: "python3 -m pytest", languages: ["py"] }] };
   const map = await m.buildTestMap(fs, "", structure, "system/graph/graph.json", new Date("2026-01-01T00:00:00Z"));
   assert.deepEqual(map.notes, [m.WALK_STOP_NOTE]);
@@ -358,7 +358,7 @@ test("a Python or JS file is tested by name only when a test imports or names it
   };
   const fs = {
     async read(p) { if (!(p in files)) throw Object.assign(new Error("missing"), { code: "not_found" }); return { status: "ok", text: files[p] }; },
-    async list(dir) { return { entries: dir === "tests" ? Object.keys(files).filter((p) => p.startsWith("tests/")).map((path) => ({ name: path.slice(6), kind: "file", path })) : [] }; },
+    async list(dir) { return { entries: dir === "tests" ? Object.keys(files).filter((p) => p.startsWith("tests/")).map((path) => ({ name: path.slice(6), kind: "file", path })) : dir === "." ? [{ name: "tests", kind: "dir", path: "tests" }] : [] }; },
     async create() {}, async write() {},
   };
   const structure = { generatedAt: "", status: "ok", notes: [], roots: [{ packageDir: "", testDir: "tests", runner: "pytest", command: "pytest", languages: ["py"] }] };
@@ -366,6 +366,19 @@ test("a Python or JS file is tested by name only when a test imports or names it
   assert.deepEqual(Object.fromEntries(map.entries.map((e) => [e.path, e.testedBy.length > 0])), {
     "pkg/entity_dict.py": false, "pkg/direct.py": true, "pkg/multi.py": true, "pkg/patched.py": true, "web/foo-bar.ts": true, "web/[id]/route.ts": true, "app/Store.swift": true,
   });
+});
+
+test("tests outside the test roots count, and a test file in the graph is not code to test", async () => {
+  const fs = mem({
+    "code/app/desktop/package.json": '{"scripts":{"test":"node --test ../ui/**/tests/*.test.mjs"}}',
+    "code/app/ui/screens/tests/menu.test.mjs": "import { items } from '../menu.ts';\ntest('items', () => items());\n",
+    "code/app/ui/screens/menu.ts": "export const items = () => [];\n",
+    "graph.json": JSON.stringify({ files: ["ui/screens/menu.ts", "ui/screens/tests/menu.test.mjs", "ui/screens/tests/helper.mjs"].map((path) => ({ path, functions: [{ name: "zz_unnamed", line: 1 }] })) }),
+  });
+  const structure = await detectTestStructure(fs, "code/app");
+  assert.deepEqual(structure.roots, []);
+  const map = await m.buildTestMap(fs, "code/app", structure, "graph.json");
+  assert.deepEqual(map.entries.map((e) => [e.path, e.testedBy]), [["ui/screens/menu.ts", ["ui/screens/tests/menu.test.mjs"]]]);
 });
 
 test("a word in a data file under tests/ does not make a function look tested", async () => {

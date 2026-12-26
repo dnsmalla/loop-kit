@@ -196,15 +196,13 @@ export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure:
   const tests: TestFile[] = [];
   const notes: string[] = [];
   const report = { stopped: false };
-  for (const root of structure.roots) {
-    // Code only: a word in a data file under tests/ (a golden report, a fixture) must not make a function look tested.
-    const files = await walkFiles(fs, `${prefix}${root.testDir}`.replace(/\/$/, ""), (p) => CODE_FILE.test(p) && isTestPath(p), report);
-    for (const f of files) {
-      const text = await file(fs, f);
-      if (text === null || !TEST_MARKER.test(text)) continue;
-      const rel = repoPrefix && f.startsWith(`${repoPrefix}/`) ? f.slice(repoPrefix.length + 1) : f;
-      tests.push({ path: rel, tokens: tokensOf(text), imported: importedNames(text) });
-    }
+  const relOf = (f: string) => (repoPrefix && f.startsWith(`${repoPrefix}/`) ? f.slice(repoPrefix.length + 1) : f);
+  // The whole repo, not only the test roots: a package's tests may sit in another folder (desktop/ runs ui/screens/**/tests).
+  // Code only: a word in a data file under tests/ (a golden report, a fixture) must not make a function look tested.
+  for (const f of await walkFiles(fs, prefix.replace(/\/$/, "") || ".", (p) => CODE_FILE.test(p) && isTestPath(relOf(p)), report)) {
+    const text = await file(fs, f);
+    if (text === null || !TEST_MARKER.test(text)) continue;
+    tests.push({ path: relOf(f), tokens: tokensOf(text), imported: importedNames(text) });
   }
   const entries: TestMapEntry[] = [];
   let source: "graph" | "files" = "files";
@@ -222,7 +220,7 @@ export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure:
       };
       source = "graph";
       for (const f of g.files ?? []) {
-        if (!f.path || !pathInside(scope, f.path)) continue;
+        if (!f.path || isTestPath(f.path) || !pathInside(scope, f.path)) continue;
         const base = f.name?.replace(/\.[^.]+$/, "") ?? f.path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
         for (const fn of f.functions ?? []) {
           if (!fn.name || fn.name.startsWith("_") || ["init", "deinit", "body", "main", "description"].includes(fn.name)) continue;
@@ -233,7 +231,7 @@ export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure:
       if (entries.length === 0) for (const n of g.nodes ?? []) {
         if (n.kind !== "function" || !n.title) continue;
         const path = n.metadata?.path ?? n.metadata?.source_file;
-        if (!path || !pathInside(scope, path)) continue;
+        if (!path || isTestPath(path) || !pathInside(scope, path)) continue;
         const base = path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
         const testedBy = tests.filter((t) => t.tokens.has(n.title!) || namesFile(t, path, base)).map((t) => t.path).sort();
         entries.push({ path, function: n.title, line: n.metadata?.line ?? 1, fanIn: 0, loc: 0, testedBy });
