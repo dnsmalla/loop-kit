@@ -36,7 +36,8 @@ const COVERED_NONE = /Covered:[*_`]*\s*(?:T\d+\s+)?\S+\s+(?:—|–|--?)\s+[*_`]
 // The prompt's own example, quoted back (`Covered: T<n> <path> — <behaviours>`), is not a result.
 const PLACEHOLDER = /<[a-z][a-z ]*>/i;
 // At the start of a line, bare, bold, in code or as a list item: a mention inside a sentence is not the result.
-const APPLIED = /^[ \t]*(?:(?:[-*+>]|#+|\d+[.)])[ \t]+)?[*_`]*Applied:[*_`]*\s*R(\d+)/gm;
+// `Applied batch R1 (…)` counts too: a real model wrote it, and the plan's status and the changed files are still checked.
+const APPLIED = /^[ \t]*(?:(?:[-*+>]|#+|\d+[.)])[ \t]+)?[*_`]*Applied(?::[*_`]*\s*|[ \t]+batch[ \t]+[*_`]*)R(\d+)/gm;
 const CONFORMED = /Conformed:\s*R\d+/;
 
 const lines = (text: string): string[] => text.split(/\r?\n/);

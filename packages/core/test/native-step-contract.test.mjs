@@ -260,3 +260,10 @@ test("refactor-apply: the last line that starts with Applied names the batch, no
   assert.equal(appliedStatus("R1 stays skipped (Applied: R1 earlier).\nApplied: R2", plan), "done");
   assert.equal(markSkipped("(Applied: R1)\n- Applied: R2", plan, "n"), "### R1 — a (status: skipped)\n### R2 — b (status: skipped)\n- Note: n\n");
 });
+
+test("refactor-apply: 'Applied batch R1' names the batch, and the plan still decides", async () => {
+  const run = (over) => checkSkillResult(input({ skillId: "skills/refactor-apply", reply: "Applied batch **R1** (break the import cycle). I could not run the tests.", changedPaths: ["legacy.py"], ...over }));
+  assert.equal(await run({ readPlan: async () => PLAN_DONE }), null);
+  assert.match(await run({}), /the plan still shows R1 as todo after Apply/);
+  assert.match(await run({ reply: "I have not applied batch R1.", readPlan: async () => PLAN_DONE }), /no 'Applied: R<n>' line/);
+});
