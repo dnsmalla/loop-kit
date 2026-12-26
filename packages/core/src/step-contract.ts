@@ -36,8 +36,8 @@ const COVERED_NONE = /Covered:[*_`]*\s*(?:T\d+\s+)?\S+\s+(?:—|–|--?)\s+[*_`]
 // The prompt's own example, quoted back (`Covered: T<n> <path> — <behaviours>`), is not a result.
 const PLACEHOLDER = /<[a-z][a-z ]*>/i;
 // At the start of a line, bare, bold, in code or as a list item: a mention inside a sentence is not the result.
-// `Applied batch R1 (…)` counts too: a real model wrote it, and the plan's status and the changed files are still checked.
-const APPLIED = /^[ \t]*(?:(?:[-*+>]|#+|\d+[.)])[ \t]+)?[*_`]*Applied(?::[*_`]*\s*|[ \t]+batch[ \t]+[*_`]*)R(\d+)/gm;
+// `Applied R1 (…)` and `Applied batch R1 (…)` count too: real models write them, and the plan's status and the changed files are still checked.
+const APPLIED = /^[ \t]*(?:(?:[-*+>]|#+|\d+[.)])[ \t]+)?[*_`]*Applied(?::[*_`]*\s*|[ \t]+(?:batch[ \t]+)?[*_`]*)R(\d+)/gm;
 const CONFORMED = /Conformed:\s*R\d+/;
 
 const lines = (text: string): string[] => text.split(/\r?\n/);
@@ -64,7 +64,8 @@ async function checkTestWriter(input: SkillResultInput): Promise<string | null> 
     if (m && COVERED_NONE.test(l)) return ["none"];
     // The path is the first word: `Covered: a.py — x`, `Covered: a.py, b.py — x`, `Covered: **a.py**`, `Covered: ./a.py`.
     return m ? [m[1].replace(/[`*]/g, "").replace(/^_+|_+$/g, "").replace(/[,;:]+$/, "").replace(/^\.\//, "")] : [];
-  });
+    // `**Covered:**` alone is a heading over the result lines: it names nothing.
+  }).filter((path) => path !== "");
   if (covered.length === 0) return "the reply has no 'Covered:' line";
   for (const path of covered) {
     if (path === "none") continue;

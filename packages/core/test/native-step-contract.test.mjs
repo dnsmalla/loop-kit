@@ -261,9 +261,16 @@ test("refactor-apply: the last line that starts with Applied names the batch, no
   assert.equal(markSkipped("(Applied: R1)\n- Applied: R2", plan, "n"), "### R1 — a (status: skipped)\n### R2 — b (status: skipped)\n- Note: n\n");
 });
 
-test("refactor-apply: 'Applied batch R1' names the batch, and the plan still decides", async () => {
+test("refactor-apply: 'Applied R1' and 'Applied batch R1' name the batch, and the plan still decides", async () => {
   const run = (over) => checkSkillResult(input({ skillId: "skills/refactor-apply", reply: "Applied batch **R1** (break the import cycle). I could not run the tests.", changedPaths: ["legacy.py"], ...over }));
   assert.equal(await run({ readPlan: async () => PLAN_DONE }), null);
+  assert.equal(await run({ reply: "Applied R1 (the only todo batch). It is marked done.", readPlan: async () => PLAN_DONE }), null);
   assert.match(await run({}), /the plan still shows R1 as todo after Apply/);
   assert.match(await run({ reply: "I have not applied batch R1.", readPlan: async () => PLAN_DONE }), /no 'Applied: R<n>' line/);
+});
+
+test("test-gap-writer: a bare Covered heading over the result line names nothing", async () => {
+  const run = (reply) => checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists: async (p) => p === "utils.py" }));
+  assert.equal(await run("**Covered:**\n- `Covered: utils.py — money, line (tests/test_utils.py)`"), null);
+  assert.match(await run("**Covered:**\nall of it"), /no 'Covered:' line/);
 });
