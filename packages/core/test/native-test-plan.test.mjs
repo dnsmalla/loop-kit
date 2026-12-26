@@ -42,6 +42,15 @@ test("statuses, ids and reason lines survive; a tested todo becomes done; a gone
   assert.match(mergeTestPlan(plan, map([...m2.entries, entry("c/n.py")]), structure).plan, /### T6 c\/n\.py \(status: todo\)/);
 });
 
+test("a file Test Write skips gets no step, an older plan's todo for it is dropped, and a big one is still to refactor", () => {
+  const skipped = ["a/Menu.tsx", "a/HomeView.swift", "a/main.swift", "a/server.mjs", "a/generated/t.ts", "a/x.generated.ts", "a/Resources/scan.py", "a/analysis/n.py"];
+  const m = map([...skipped.map((p) => entry(p)), entry("a/logic.ts"), entry("a/Big.tsx", "f", { loc: 900 })]);
+  const old = "### T1 a/Menu.tsx (status: todo)\n- Area: a\n\n### T2 a/server.mjs (status: skipped)\n- Skipped: entry point\n";
+  const { plan, info } = mergeTestPlan(old, m, structure);
+  assert.deepEqual(heads(plan), ["T3 a/logic.ts todo", "T2 a/server.mjs skipped"]);
+  assert.deepEqual(info.refactorFirst, [{ path: "a/Big.tsx", loc: 900 }]);
+});
+
 test("a file over 500 lines goes to Refactor first and is not a step", () => {
   const { plan, info } = mergeTestPlan(null, map([entry("a/big.py", "f", { loc: 900 }), entry("a/ok.py")]), structure);
   assert.deepEqual(heads(plan), ["T1 a/ok.py todo"]);

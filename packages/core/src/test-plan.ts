@@ -54,6 +54,9 @@ function testFileFor(path: string, structure: TestStructure): string | null {
 
 /** Usage examples and root setup scripts: runnable, but not the project's logic, so they never take a step. */
 const notLogic = (path: string) => /(^|\/)examples\//.test(path) || /^setup[^/]*\.py$/.test(path) || /\/setup\.py$/.test(path);
+/** The test-gap-writer skill's Plan-mode skip list: a step for one of these only gets marked skipped, wasting the run. */
+// shortcut: Swift views are told by name only, and "only trivial functions" not at all (the skill still skips those).
+const writerSkips = (path: string) => /\.[jt]sx$|(View|Views|Screen)\.swift$|(^|\/)(main\.swift|server\.mjs)$|(^|\/)(generated|Resources|analysis)\/|\.generated\./.test(path);
 const vendored = (path: string) => path.split("/").some((seg) => SKIP.has(seg));
 /** A folder with more source files than this is split into its sub-folders as areas of their own. */
 export const AREA_SPLIT = 40;
@@ -114,7 +117,8 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   for (const s of prev.steps) {
     if (s.status !== "todo") { keep.push(s); continue; }
     const f = files.get(s.path);
-    if (!f || notLogic(s.path)) continue; // the file is gone, left the map's scope or is no logic: a todo step is dropped, never a finished one
+    // Gone, out of the map's scope, no logic or nothing Test Write takes: a todo step is dropped, never a finished one.
+    if (!f || notLogic(s.path) || (!f.tested && writerSkips(s.path))) continue;
     keep.push(f.tested ? { ...s, status: "done" } : { ...s, body: bodyOf(s.path) });
   }
   const refactorFirst: { path: string; loc: number }[] = [];
@@ -122,7 +126,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   for (const [path, f] of files) {
     if (f.tested || known.has(path) || !eligible(path)) continue;
     if (f.loc > limit) { refactorFirst.push({ path, loc: f.loc }); continue; }
-    fresh.push({ id: 0, path, status: "todo", body: bodyOf(path) });
+    if (!writerSkips(path)) fresh.push({ id: 0, path, status: "todo", body: bodyOf(path) });
   }
   const todoAll = [...keep.filter((s) => s.status === "todo"), ...fresh];
   const score = new Map<string, number>();
@@ -145,7 +149,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   const build = (listed: Step[], finishedHere: Step[]) => [
     "# Test plan", "", "| counter | value |", "|---|---|", `| todo | ${todoAll.length} |`, `| done | ${count("done")} |`, `| skipped | ${count("skipped")} |`,
     `| blocked | ${count("blocked")} |`, `| areas | ${areas} |`, ...(map.testFiles === undefined ? [] : [`| testFiles | ${map.testFiles} |`]), `| nextId | ${nextId} |`, "",
-    "One step per untested source file, area by area. Take the first `(status: todo)` step; mark it `done` or `skipped` (with a `- Skipped: <reason>` line).",
+    "One step per untested source file Test Write takes (UI views, entry points and generated files get none), area by area. Take the first `(status: todo)` step; mark it `done` or `skipped` (with a `- Skipped: <reason>` line).",
     ...(listed.length < todoAll.length ? [`${todoAll.length - listed.length} more todo steps are not listed yet; they are added as these are finished.`] : []), "",
     ...[...listed, ...finishedHere].flatMap(render), ...tail,
   ];
