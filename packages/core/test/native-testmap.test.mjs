@@ -367,3 +367,14 @@ test("a Python or JS file is tested by name only when a test imports or names it
     "pkg/entity_dict.py": false, "pkg/direct.py": true, "pkg/multi.py": true, "pkg/patched.py": true, "web/foo-bar.ts": true, "web/[id]/route.ts": true, "app/Store.swift": true,
   });
 });
+
+test("a word in a data file under tests/ does not make a function look tested", async () => {
+  const fs = mem({
+    "tests/test_app.py": "import app\n\ndef test_app():\n    assert app\n",
+    "tests/golden/report.txt": "it prints one line for each order\n",
+    "graph.json": JSON.stringify({ nodes: [{ kind: "function", title: "line", metadata: { path: "utils.py", line: 3 } }] }),
+  });
+  const map = await m.buildTestMap(fs, "", { roots: [{ packageDir: "", testDir: "tests", runner: "pytest", command: "", languages: ["py"] }] }, "graph.json");
+  assert.deepEqual(map.entries.map((e) => [e.path, e.testedBy]), [["utils.py", []]]);
+  assert.equal(map.testFiles, 1);
+});

@@ -197,7 +197,8 @@ export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure:
   const notes: string[] = [];
   const report = { stopped: false };
   for (const root of structure.roots) {
-    const files = await walkFiles(fs, `${prefix}${root.testDir}`.replace(/\/$/, ""), isTestPath, report);
+    // Code only: a word in a data file under tests/ (a golden report, a fixture) must not make a function look tested.
+    const files = await walkFiles(fs, `${prefix}${root.testDir}`.replace(/\/$/, ""), (p) => CODE_FILE.test(p) && isTestPath(p), report);
     for (const f of files) {
       const text = await file(fs, f);
       if (text === null || !TEST_MARKER.test(text)) continue;
