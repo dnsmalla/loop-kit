@@ -745,6 +745,21 @@ test("R2: a test writer keeps a new test file, but an edited test or build confi
   assert.equal(reverted.includes("tests/test_new.py"), false, "the new test file stays");
 });
 
+test("an existing test the writer edited is put back, so it does not count as the test of the step", async () => {
+  // The step check applies to the built-in prompt only.
+  const writer = DEFAULT_LOOP_SPECS.flatMap((spec) => spec.config.stages).find((s) => s.defaultKey === "test-write");
+  const run = async (createdPaths) => {
+    const { host } = fakeHost();
+    const { core } = fakeCore({ reply: "Covered: T1 src/a.py — total", resultSubtype: "success", changedPaths: ["tests/test_a.py", ...createdPaths], createdPaths });
+    const { ctx } = ctxOf({ host, core, fs: fakeFs({ "system/loop-worktrees/r1/src/a.py": "x" }).fs });
+    return createStageDeps(ctx, { ...loopOf([writer]), defaultKey: "test" }).runStage(writer, []);
+  };
+  const r = await run([]);
+  assert.equal(r.ok, false);
+  assert.match(r.output, /no test file was written/);
+  assert.equal((await run(["tests/test_a_gap.py"])).ok, true);
+});
+
 test("R2b: when reverting an edited existing test fails, the guard still judges it (no fail open)", async () => {
   const { host } = fakeHost({ loop_revert_paths: () => { throw new Error("revert denied"); } });
   const { core } = fakeCore({ reply: "wrote", resultSubtype: "success", changedPaths: ["tests/test_golden.py"], createdPaths: [] });
@@ -2589,11 +2604,19 @@ test("the Test stage runs each new test file of the step on its own: a failure g
   const bad = await run((f) => (f.endsWith(".py") ? { exitCode: 1, stdout: "assert 1 == 2", stderr: "" } : ok));
   assert.equal(bad.r.ok, false);
   assert.match(bad.r.output, /tests\/test_a\.py, run on its own, failed:\nassert 1 == 2/);
-  assert.match((await run(() => ({ exitCode: null, stdout: "", stderr: "", timedOut: true }))).r.output, /did not end in time/);
+  const slow = await run(() => ({ exitCode: null, stdout: "", stderr: "", timedOut: true }));
+  assert.match(slow.r.output, /did not end in time/);
+  assert.ok(slow.r.timeoutSecs > 0, "the run's summary names the limit");
 
   const missing = await run((f) => (f.endsWith(".py") ? { exitCode: 1, stdout: "", stderr: "/usr/bin/python3: No module named pytest\n" } : { exitCode: 127, stdout: "", stderr: "sh: node: not found" }));
   assert.equal(missing.r.ok, true);
   assert.match(missing.r.note, /test_a\.py \(No module named pytest\), tests\/a\.test\.mjs \(the tool that runs it was not found\)/);
+  // What the test itself names wrong is a failure, not a missing tool.
+  const says = async (py, node) => (await run((f) => ({ exitCode: 1, stdout: "", stderr: f.endsWith(".py") ? py : node }))).r;
+  const noPackage = "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from /w/tests/a.test.mjs";
+  assert.equal((await says("ModuleNotFoundError: No module named 'pandas'", noPackage)).ok, true);
+  assert.equal((await says("ModuleNotFoundError: No module named 'app.totl'", noPackage)).ok, false);
+  assert.equal((await says("ModuleNotFoundError: No module named 'pandas'", "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/w/src/totl.js' imported from /w/tests/a.test.mjs")).ok, false);
   const old = await run(() => { throw new Error("unknown variant `testFile`"); });
   assert.equal(old.r.ok, true);
   assert.match(old.r.note, /unknown variant/);
@@ -2625,7 +2648,7 @@ test("Refactoring runs its new test files on their own before and after Apply, t
 
   // A file that cannot be imported yet is only named: nothing says the test is wrong.
   await deps.runStage(writer, []);
-  const noModule = () => ({ exitCode: 1, stdout: "", stderr: "ModuleNotFoundError: No module named 'app.old'" });
+  const noModule = () => ({ exitCode: 1, stdout: "", stderr: "ModuleNotFoundError: No module named 'app'" });
   const pass = answer;
   answer = noModule;
   assert.equal((await run(baseline)).r.ok, true);

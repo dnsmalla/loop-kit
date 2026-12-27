@@ -172,10 +172,15 @@ function gapFileOf(testFile: string, n: number): string {
   if (/_test\.go$/.test(testFile)) return testFile.replace(/_test\.go$/, `_gap${nth}_test.go`);
   return testFile.endsWith(".py") ? testFile.replace(/\.py$/, `_gap${nth}.py`) : testFile.replace(/\.test\.(\w+)$/, `.gap${nth}.test.$1`);
 }
-/** `testFile`, or the first gap file of it that is not taken. */
+/**
+ * `testFile`, or the first gap file of it that is not taken. Python tests are told by name alone: pytest collects nothing
+ * when two folders without an `__init__.py` hold a test file of the same name.
+ */
 function freeTestFile(testFile: string, taken: ReadonlySet<string>): string {
+  const key = (p: string) => (p.endsWith(".py") ? p.split("/").pop()! : p);
+  const keys = new Set([...taken].map(key));
   let file = testFile;
-  for (let n = 1; taken.has(file); n++) file = gapFileOf(testFile, n);
+  for (let n = 1; keys.has(key(file)); n++) file = gapFileOf(testFile, n);
   return file;
 }
 
@@ -340,7 +345,8 @@ export async function writeTestPlan(fs: TestMapFs, repoPrefix: string, map: Test
     present.push(p);
     // The map knows only test files that test something in it, so look for the names this file's step would get.
     const t = testFileFor(p, structure);
-    if (t) for (let n = 0, file = t; await readText(fs, at(file)) !== null; file = gapFileOf(t, ++n)) taken.push(file);
+    // One in the folder above tests/unit takes the name too (freeTestFile).
+    for (const first of t ? new Set([t, t.replace(/\/unit\/(test_[^/]*\.py)$/, "/$1")]) : []) for (let n = 0, file = first; await readText(fs, at(file)) !== null; file = gapFileOf(first, ++n)) taken.push(file);
     break;
   }
   const merged = mergeTestPlan(await readText(fs, at(TEST_PLAN_PATH)), map, structure, await readText(fs, at(TEST_PLAN_DONE_PATH)), moveFinished, limit, goal, present, taken);

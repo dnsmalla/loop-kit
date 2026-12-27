@@ -129,6 +129,16 @@ test("a new test goes where the runner looks: tests/unit when there is one, .tes
   assert.deepEqual(at(root({ packageDir: "", testDir: "tests", unitDir: "tests/unit", runner: "pytest" }), "src/a.py"), ["tests/unit/test_a.py"]);
   assert.deepEqual(at(root({ packageDir: "", testDir: "tests", runner: "jest" }), "src/a.js", "src/b.mjs", "src/c.ts"), ["tests/a.test.js", "tests/b.test.mjs", "tests/c.test.ts"]);
   assert.deepEqual(at(root({ packageDir: "", testDir: "tests", runner: "pytest" }), "src/a/util.py", "src/b/util.py"), ["tests/test_util.py", "tests/test_util_gap.py"]);
+  const tested = map([entry("src/a.py"), entry("src/b.py", "f", { testedBy: ["tests/test_a.py"] })]);
+  assert.match(mergeTestPlan(null, tested, root({ packageDir: "", testDir: "tests", unitDir: "tests/unit", runner: "pytest" })).plan, /- Test file: tests\/unit\/test_a_gap\.py/, "pytest refuses two test files of one name");
+});
+
+test("a test the map does not know, in the folder above tests/unit, takes the name too", async () => {
+  const files = { "src/a.py": "x", "tests/test_a.py": "x" };
+  const fs = { async read(p) { if (!(p in files)) throw new Error("missing"); return { status: "ok", text: files[p] }; }, async write(p, t) { files[p] = t; }, async create() {} };
+  const s = { ...structure, roots: [{ ...structure.roots[0], packageDir: "", testDir: "tests", unitDir: "tests/unit" }] };
+  await writeTestPlan(fs, "", map([entry("src/a.py")]), s, true, 500, "Where:\n- src/a.py");
+  assert.match(files["llm-doc/loop/test/TEST-PLAN.md"], /- Test file: tests\/unit\/test_a_gap\.py/);
 });
 
 test("the mark of a refactoring plan follows its steps only, and a run with a task of its own does not hear them", () => {

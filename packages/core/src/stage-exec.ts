@@ -249,8 +249,17 @@ async function runShell(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   return { ok: !r.timedOut && !r.cancelled && r.exitCode === 0, exitCode: r.exitCode, timedOut: r.timedOut, ...(r.timedOut ? { timeoutSecs } : {}), cancelled: r.cancelled, output: r.cancelled ? "Stage cancelled." : [r.stdout, r.stderr, ...(r.timedOut ? [`Timed out after ${timeoutSecs} s.`] : [])].filter(Boolean).join("\n") };
 }
 
-/** Why a test file's run says nothing about the test: the tool or a package it needs is not there. */
-const CANNOT_RUN = /No module named [^\n]+|Cannot find (?:module|package) [^\n]+|Unknown file extension [^\n]+/;
+/**
+ * Why a test file's run says nothing about the test: the tool or a package it needs is not there, or null. A module of
+ * the project that is missing is the test's own fault: Python names it with its package (`'app.totl'`), node by its path.
+ * Only a TypeScript test may name a path that just the project's own loader finds.
+ */
+function cannotRun(file: string, said: string): string | null {
+  const m = file.endsWith(".py") ? /: (No module named (?:pytest\b|'[^'.\n]+')[^\n]*)/.exec(said)
+    : /ts$/.test(file) ? /(Cannot find (?:module|package) [^\n]+|Unknown file extension [^\n]+)/.exec(said)
+    : /(Cannot find (?:module|package) '(?![./]|[A-Za-z]:)[^\n]+|Unknown file extension [^\n]+)/.exec(said);
+  return m?.[1].trim() ?? null;
+}
 
 /**
  * Runs each test file the writer made in this step on its own: the loop's test command may not look where it lies, and
@@ -265,8 +274,8 @@ async function runNewTests(ctx: StageExecContext, s: LoopStage, target: LoopDefi
   const lines: string[] = [], left: string[] = [];
   for (const file of files) {
     const text = await readRunFile(ctx, file);
-    if (text === null) continue; // removed again in a fix round
-    if (ctx.runId === null || !(file.endsWith(".py") || /["']node:test["']/.test(text))) { left.push(file); continue; }
+    if (text === null && !(await fileExists(ctx, file))) continue; // removed again in a fix round
+    if (ctx.runId === null || !(file.endsWith(".py") || /["']node:test["']/.test(text ?? ""))) { left.push(file); continue; }
     const approvalToken = await ctx.approvalToken(s);
     if (ctx.isCancelled()) { ctx.markCancelled(); return { ok: false, timedOut: false, cancelled: true, output: "Stage cancelled." }; }
     let r: ShellRun;
@@ -281,10 +290,10 @@ async function runNewTests(ctx: StageExecContext, s: LoopStage, target: LoopDefi
     const said = [r.stdout, r.stderr].filter(Boolean).join("\n");
     if (!r.timedOut && r.exitCode === 0) { passed.add(file); lines.push(`New test file ${file}: passed on its own.`); continue; }
     // A file that ran before has its packages: a module missing now is one the change moved or removed.
-    const cannot = (passed.has(file) ? null : CANNOT_RUN.exec(said)?.[0]) ?? (r.exitCode === 127 || r.exitCode === 126 ? "the tool that runs it was not found" : null);
-    if (!r.timedOut && cannot) { left.push(`${file} (${cannot.trim()})`); continue; }
+    const cannot = (passed.has(file) ? null : cannotRun(file, said)) ?? (r.exitCode === 127 || r.exitCode === 126 ? "the tool that runs it was not found" : null);
+    if (!r.timedOut && cannot) { left.push(`${file} (${cannot})`); continue; }
     ctx.log(`new test file ${file}: failed on its own`);
-    return { ...suite, ok: false, exitCode: r.exitCode, timedOut: r.timedOut, output: [`The test command passed, but the new test file ${file}, run on its own, ${r.timedOut ? "did not end in time" : "failed"}:`, said].join("\n") };
+    return { ...suite, ok: false, exitCode: r.exitCode, timedOut: r.timedOut, ...(r.timedOut ? { timeoutSecs: s.timeoutSeconds ?? HOST_STAGE_TIMEOUT_SECS } : {}), output: [`The test command passed, but the new test file ${file}, run on its own, ${r.timedOut ? "did not end in time" : "failed"}:`, said].join("\n") };
   }
   for (const line of lines) ctx.log(line);
   if (left.length === 0) return lines.length ? { ...suite, output: [suite.output, ...lines].filter(Boolean).join("\n") } : suite;
@@ -493,6 +502,8 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   if (llmDocExists && readsCollectedPlans(s.skillId) && ctx.runRoot !== ctx.projectRoot) parts.push(`The project's collected plans are in ${ctx.projectRoot}/llm-doc/plans (read only). Use them as the source plans, together with any in the Input directory.`);
   const timeoutMs = capByBudget(s, (s.timeoutSeconds ?? 1800) * 1000);
   let skippedProtected: string[] = [];
+  /** Existing tests the writer edited and the loop put back: they are no work of this step. */
+  let putBack: string[] = [];
   const g = await guardedAgentCall<AgentRunReply>({
     before,
     call: () => {
@@ -519,6 +530,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
           const sp = revertPlan(skipped, b && new Set([...b].filter((p) => !earlierOwn.has(p))), []);
           if (!sp.revert) throw new Error(sp.reason);
           await ctx.host("loop_revert_paths", { paths: sp.paths, created: [], ...changedPathArgs(ctx.runId, ctx.projectRoot) });
+          putBack = sp.paths;
           ctx.log(`skipped existing test file(s): ${sp.paths.join(", ")}`);
         } catch (e) {
           notReverted = skipped;
@@ -581,7 +593,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   const problem = await checkSkillResult({
     skillId: s.skillId,
     reply,
-    changedPaths: redoBatch ? written : g.result.changedPaths ?? [],
+    changedPaths: redoBatch ? written : (g.result.changedPaths ?? []).filter((p) => !putBack.includes(p)),
     createdPaths: g.result.createdPaths ?? [],
     structured: followsRegistry(s),
     wroteTestBefore: loopback !== undefined && own.size > 0,
