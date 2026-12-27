@@ -767,7 +767,7 @@ async function runTestMap(ctx: StageExecContext, s: LoopStage, prefix: string, p
   // Test loop's other steps, so it only computes the candidate list. Mid-run (Test Map Check) nothing is moved to the
   // finished file, or the step in flight would leave the plan the driver reads.
   const plan = hasProcess(target, "test.write")
-    ? await writeTestPlan(ctx.fs, prefix, map, structure, procOf(s) !== "test.map-check", target.config.maxFileLines, target.goal)
+    ? await writeTestPlan(ctx.fs, prefix, map, structure, procOf(s) !== "test.map-check", target.config.maxFileLines, target.goal, target.inputPath ?? "")
     : mergeTestPlan(null, map, structure, null, true, target.config.maxFileLines).info;
   const writes = await writeTestMap(ctx.fs, prefix, map, plan);
   return { ok: true, output: [`${map.entries.length} function(s) · ${map.untestedFunctions} untested · ${map.testedFunctions} tested`, ...map.notes, `wrote ${writes.md} and ${writes.json}`].join("\n") };

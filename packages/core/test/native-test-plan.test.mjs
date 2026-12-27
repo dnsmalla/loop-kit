@@ -120,6 +120,34 @@ test("writeTestPlan reads the previous plan and writes both files", async () => 
   assert.equal(heads(files["repo/llm-doc/loop/test/TEST-PLAN.md"])[0], "T2 b/y.py todo");
 });
 
+test("every file the goal names gets a step: tested by its name only, without functions, over the limit, and beside a test file", async () => {
+  const files = { "repo/render/render.py": "x", "repo/tools/audit.mjs": "x", "repo/svc/big.py": "x", "repo/svc/a.py": "x", "repo/svc/tests/test_a.py": "x", "repo/ui/View.tsx": "x" };
+  const fs = { async read(p) { if (!(p in files)) throw new Error("missing"); return { status: "ok", text: files[p] }; }, async write(p, t) { files[p] = t; }, async create() {} };
+  const m = map([entry("render/render.py", "render", { testedBy: ["other/test_report.py"] }), entry("svc/a.py", "a", { testedBy: ["svc/tests/test_a.py"] }), entry("svc/big.py", "b", { loc: 900 }), entry("svc/free.py"), entry("svc/ok.py", "o", { testedBy: ["svc/tests/test_ok.py"] })]);
+  const goal = "Where:\n- render/render.py\n- `./tools/audit.mjs`: no function in it\n- svc/big.py\n- svc/a.py\n- ui/View.tsx\n- svc/gone.py\n- svc/tests/test_a.py\n- ../outside.py\nDone when:\n- It works";
+  files["repo/../outside.py"] = "x";
+  await writeTestPlan(fs, "repo", m, structure, true, 500, goal);
+  const PLAN = "repo/llm-doc/loop/test/TEST-PLAN.md";
+  const want = ["T1 render/render.py todo", "T2 tools/audit.mjs todo", "T3 svc/big.py todo", "T4 svc/a.py todo", "T5 ui/View.tsx todo", "T6 svc/free.py todo"];
+  assert.deepEqual(heads(files[PLAN]), want);
+  assert.match(files[PLAN], /### T4 [^#]*- Test file: svc\/tests\/test_a_gap\.py\n- The loop's goal names this file/, "the writer never edits a test file that is there");
+  assert.doesNotMatch(files[PLAN], /Refactor first/);
+
+  // Test Map Check merges again after each step: the ones still waiting must not count as done because "a test" is there.
+  files[PLAN] = files[PLAN].replace("render.py (status: todo)", "render.py (status: done)").replace("audit.mjs (status: todo)", "audit.mjs (status: skipped)");
+  await writeTestPlan(fs, "repo", m, structure, false, 500, goal);
+  assert.deepEqual(heads(files[PLAN]).sort(), ["T1 render/render.py done", "T2 tools/audit.mjs skipped", ...want.slice(2)]);
+
+  // Another goal: what it does not name follows the usual rules again.
+  await writeTestPlan(fs, "repo", m, structure, true, 500, "Test it well.");
+  assert.deepEqual(heads(files[PLAN]).sort(), ["T1 render/render.py done", "T2 tools/audit.mjs skipped", "T4 svc/a.py done", "T6 svc/free.py todo"].concat("T3 svc/big.py todo").sort());
+
+  const scoped = { ...files, [PLAN]: undefined };
+  delete scoped[PLAN];
+  await writeTestPlan({ ...fs, async read(p) { if (!(p in scoped)) throw new Error("missing"); return { status: "ok", text: scoped[p] }; }, async write(p, t) { scoped[p] = t; } }, "repo", map([entry("svc/free.py")]), structure, true, 500, goal, "svc");
+  assert.deepEqual(heads(scoped[PLAN]).map((h) => h.split(" ")[1]), ["svc/big.py", "svc/a.py", "svc/free.py"], "nothing outside the loop's Input path");
+});
+
 // ---- the Test recipe of the shared step driver
 const stage = (id, over = {}) => ({ id, name: id, kind: "shellCommand", order: 0, enabled: true, severity: "blocking", allowsRepair: true, ...over });
 const S = [
