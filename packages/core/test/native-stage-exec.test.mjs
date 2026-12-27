@@ -2602,3 +2602,70 @@ test("the Test stage runs each new test file of the step on its own: a failure g
   assert.equal((await run(() => ({ ...ok, exitCode: null, cancelled: true }))).r.cancelled, true);
   assert.deepEqual((await run(() => ok, { ctx: { runId: null, runRoot: "/p" } })).ran, [], "never in the project folder itself");
 });
+
+test("Refactoring runs its new test files on their own before and after Apply, those of an earlier batch too", async () => {
+  const skill = (id, skillId, process) => stage({ id, name: id, kind: "skill", command: null, skillId, process });
+  const writer = skill("w1", "skills/test-gap-writer", "refactor.test-write");
+  const apply = skill("a1", "skills/refactor-apply", "refactor.apply");
+  const baseline = stage({ id: "b1", name: "Test Baseline", kind: "shellCommand", command: "make test", process: "shell.test-baseline", allowsRepair: false });
+  const suite = stage({ id: "t1", name: "Test", kind: "shellCommand", command: "make test", process: "shell.test" });
+  const at = (p) => `system/loop-worktrees/r1/${p}`;
+  const files = { [at("tests/test_a.py")]: "def test_a(): ...", [at("tests/test_b.py")]: "def test_b(): ..." };
+  let answer = () => ({ exitCode: 0, stdout: "1 passed", stderr: "" });
+  let made = ["tests/test_a.py"];
+  const { host, calls } = fakeHost({ loop_run_stage: (a) => (a.testFile ? answer(a.testFile) : { exitCode: 0, stdout: "suite", stderr: "" }) });
+  const core = { request: async () => ({ reply: "Covered: x", resultSubtype: "success", changedPaths: made, createdPaths: made }) };
+  const { ctx } = ctxOf({ host, core, fs: fakeFs(files).fs });
+  const deps = createStageDeps(ctx, { ...loopOf([writer, baseline, apply, suite]), defaultKey: "refactoring" });
+  const run = async (s) => {
+    const from = calls.length;
+    const r = await deps.runStage(s, []);
+    return { r, ran: calls.slice(from).filter(([c, a]) => c === "loop_run_stage" && a.testFile).map(([, a]) => `${a.stageId} ${a.testFile}`) };
+  };
+
+  // A file that cannot be imported yet is only named: nothing says the test is wrong.
+  await deps.runStage(writer, []);
+  const noModule = () => ({ exitCode: 1, stdout: "", stderr: "ModuleNotFoundError: No module named 'app.old'" });
+  const pass = answer;
+  answer = noModule;
+  assert.equal((await run(baseline)).r.ok, true);
+  answer = pass;
+  assert.deepEqual((await run(baseline)).ran, ["b1 tests/test_a.py"]);
+  assert.deepEqual((await run(suite)).ran, ["t1 tests/test_a.py"]);
+  // It ran before, so the module is gone because of the change: that is a failure.
+  answer = noModule;
+  const broken = await run(suite);
+  assert.equal(broken.r.ok, false);
+  assert.match(broken.r.output, /tests\/test_a\.py, run on its own, failed:\nModuleNotFoundError/);
+
+  // The next batch: its baseline runs its own file, its last test the earlier one too.
+  answer = pass;
+  made = ["tests/test_b.py"];
+  await deps.runStage(writer, []);
+  assert.deepEqual((await run(baseline)).ran, ["b1 tests/test_b.py"]);
+  assert.deepEqual((await run(suite)).ran, ["t1 tests/test_b.py", "t1 tests/test_a.py"]);
+  // A batch that was rolled back took its file with it.
+  delete files[at("tests/test_b.py")];
+  assert.deepEqual((await run(suite)).ran, ["t1 tests/test_a.py"]);
+});
+
+test("a new test that fails on its own before Apply goes back to the test writer, one that fails after it to Apply", async () => {
+  const skill = (id, skillId, process) => stage({ id, name: id, kind: "skill", command: null, skillId, process });
+  const stages = [
+    skill("w1", "skills/test-gap-writer", "refactor.test-write"),
+    stage({ id: "b1", name: "Test Baseline", kind: "shellCommand", command: "make test", process: "shell.test-baseline", allowsRepair: false }),
+    skill("a1", "skills/refactor-apply", "refactor.apply"),
+    stage({ id: "t1", name: "Test", kind: "shellCommand", command: "make test", process: "shell.test" }),
+  ];
+  const red = { b1: 1, t1: 1 };
+  const { host } = fakeHost({ loop_run_stage: (a) => (a.testFile && red[a.stageId]-- > 0 ? { exitCode: 1, stdout: `${a.stageId} assert`, stderr: "" } : { exitCode: 0, stdout: "", stderr: "" }) });
+  const made = ["tests/test_a.py"];
+  const { core } = fakeCore({ reply: "Covered: x", resultSubtype: "success", changedPaths: made, createdPaths: made });
+  const { ctx } = ctxOf({ host, core, fs: fakeFs({ "system/loop-worktrees/r1/tests/test_a.py": "def test_a(): ..." }).fs });
+  const loop = { ...loopOf(stages), defaultKey: "refactoring" };
+  const ran = [];
+  const deps = createStageDeps(ctx, loop);
+  const out = await runNativeLoop({ ...loop.config, maxIterations: 4 }, { log() {}, ...deps, reviewStep: undefined, runStage: (s, prior, back) => { ran.push(back ? `${s.id} again` : s.id); return deps.runStage(s, prior, back); } });
+  assert.deepEqual(ran, ["w1", "b1", "w1 again", "b1", "a1", "t1", "a1 again", "t1"]);
+  assert.equal(out.passed, true, out.statusSummary);
+});

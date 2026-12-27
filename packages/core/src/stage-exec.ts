@@ -110,6 +110,8 @@ export interface HaltState {
    *  without loopback), added to by its fix rounds. Those rounds may edit them; they are untracked by then, so the
    *  snapshot before the call would otherwise count them as the user's own edits. Another step's files stay guarded. */
   createdTestsByStage?: Map<string, Set<string>>;
+  /** The new test files of this run that passed on their own at least once. */
+  passedAlone?: Set<string>;
   /** Every page the doc index has listed in this run, so a repair cannot pass Doc Check by removing a row. */
   listedPages?: Set<string>;
   /** Factory only: Plan's finding when it answered no-change (the run then ends as "nothing to do"). */
@@ -252,11 +254,14 @@ const CANNOT_RUN = /No module named [^\n]+|Cannot find (?:module|package) [^\n]+
 
 /**
  * Runs each test file the writer made in this step on its own: the loop's test command may not look where it lies, and
- * the step would then be "done" with a test nobody ran. A failure fails the stage, so the writer gets its fix round.
- * What cannot be run is named in the note and never fails the step.
+ * the step would then be "done" with a test nobody ran. A failure fails the stage, so the code step before it (the
+ * writer, or a refactor's Apply) gets its fix round. What cannot be run is named in the note and never fails the step.
+ * After a refactor's Apply the files of the run's earlier batches run too: this batch may be what breaks them.
  */
 async function runNewTests(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, halt: HaltState, suite: StageRunResult): Promise<StageRunResult> {
-  const files = target.config.stages.filter((w) => procOf(w) === "test.write").flatMap((w) => [...(halt.createdTestsByStage?.get(w.id) ?? [])]);
+  const passed = (halt.passedAlone ??= new Set());
+  const own = target.config.stages.filter((w) => ["test.write", "refactor.test-write"].includes(procOf(w) ?? "")).flatMap((w) => [...(halt.createdTestsByStage?.get(w.id) ?? [])]);
+  const files = new Set([...own, ...(hasProcess(target, "refactor.apply") && procOf(s) === "shell.test" ? passed : [])]);
   const lines: string[] = [], left: string[] = [];
   for (const file of files) {
     const text = await readRunFile(ctx, file);
@@ -274,8 +279,9 @@ async function runNewTests(ctx: StageExecContext, s: LoopStage, target: LoopDefi
     }
     if (r.cancelled) { ctx.markCancelled(); return { ok: false, cancelled: true, output: "Stage cancelled." }; }
     const said = [r.stdout, r.stderr].filter(Boolean).join("\n");
-    if (!r.timedOut && r.exitCode === 0) { lines.push(`New test file ${file}: passed on its own.`); continue; }
-    const cannot = CANNOT_RUN.exec(said)?.[0] ?? (r.exitCode === 127 || r.exitCode === 126 ? "the tool that runs it was not found" : null);
+    if (!r.timedOut && r.exitCode === 0) { passed.add(file); lines.push(`New test file ${file}: passed on its own.`); continue; }
+    // A file that ran before has its packages: a module missing now is one the change moved or removed.
+    const cannot = (passed.has(file) ? null : CANNOT_RUN.exec(said)?.[0]) ?? (r.exitCode === 127 || r.exitCode === 126 ? "the tool that runs it was not found" : null);
     if (!r.timedOut && cannot) { left.push(`${file} (${cannot.trim()})`); continue; }
     ctx.log(`new test file ${file}: failed on its own`);
     return { ...suite, ok: false, exitCode: r.exitCode, timedOut: r.timedOut, output: [`The test command passed, but the new test file ${file}, run on its own, ${r.timedOut ? "did not end in time" : "failed"}:`, said].join("\n") };
@@ -892,7 +898,7 @@ export async function runOneStage(ctx: StageExecContext, s: LoopStage, target: L
   const prefix = repoPrefixFor(ctx.projectRoot, ctx.runRoot);
   if (s.kind === "shellCommand") {
     const r = await runShell(ctx, s, target);
-    return r.ok && !isFactoryLoop(target) && procOf(s) === "shell.test" ? runNewTests(ctx, s, target, halt, r) : r;
+    return r.ok && !isFactoryLoop(target) && ["shell.test", "shell.test-baseline"].includes(procOf(s) ?? "") ? runNewTests(ctx, s, target, halt, r) : r;
   }
   if (s.kind === "regressionSweep") return runRegressionStage(ctx, s, prefix);
   if (s.kind === "skill") {
