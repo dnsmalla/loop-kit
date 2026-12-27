@@ -182,6 +182,40 @@ test("a file finished for another plan gets a step again for this one, once, aft
   assert.equal(waiting(), 5);
 });
 
+test("a step the agent forgot to mark is done when its new test file is there, during a run only", async () => {
+  const PLAN = "repo/llm-doc/loop/test/TEST-PLAN.md";
+  const files = { "repo/svc/a/util.py": "x", "repo/svc/b/util.py": "x", "repo/svc/c.py": "x" };
+  const fs = { async read(p) { if (!(p in files)) throw new Error("missing"); return { status: "ok", text: files[p] }; }, async write(p, t) { files[p] = t; }, async create() {} };
+  const m = map([entry("svc/a/util.py"), entry("svc/b/util.py"), entry("svc/c.py")]);
+  const merge = (planning) => writeTestPlan(fs, "repo", m, structure, planning, 500, "Goal: Safe\nWhere:\n- svc/a/util.py\n- svc/b/util.py\n- svc/c.py");
+  await merge(true);
+  await merge(false);
+  assert.deepEqual(heads(files[PLAN]), ["T1 svc/a/util.py todo", "T2 svc/b/util.py todo", "T3 svc/c.py todo"], "nothing is written yet");
+  // Both util.py steps were given this name: it is the test of the first one only.
+  files["repo/svc/tests/test_util.py"] = "x";
+  await merge(false);
+  assert.deepEqual(heads(files[PLAN]), ["T2 svc/b/util.py todo", "T3 svc/c.py todo", "T1 svc/a/util.py done"]);
+  assert.match(files[PLAN], /### T1 [^#]*- Test file: svc\/tests\/test_util\.py\n- Plan: \w{8}\n/, "the board counts it for this plan");
+  await merge(false);
+  assert.deepEqual(heads(files[PLAN]).slice(0, 2), ["T2 svc/b/util.py todo", "T3 svc/c.py todo"]);
+  // A file found at planning may be the rest of a run that was cut off: no run has passed with it.
+  files["repo/svc/tests/test_c.py"] = "x";
+  await merge(true);
+  assert.deepEqual(heads(files[PLAN]).slice(0, 2), ["T2 svc/b/util.py todo", "T3 svc/c.py todo"]);
+});
+
+test("the step the agent did mark keeps its test file to itself", async () => {
+  const PLAN = "repo/llm-doc/loop/test/TEST-PLAN.md";
+  const files = { "repo/svc/a/util.py": "x", "repo/svc/b/util.py": "x" };
+  const fs = { async read(p) { if (!(p in files)) throw new Error("missing"); return { status: "ok", text: files[p] }; }, async write(p, t) { files[p] = t; }, async create() {} };
+  const merge = (planning) => writeTestPlan(fs, "repo", map([]), structure, planning, 500, "Goal: Safe\nWhere:\n- svc/a/util.py\n- svc/b/util.py");
+  await merge(true);
+  files[PLAN] = files[PLAN].replace("a/util.py (status: todo)", "a/util.py (status: done)");
+  files["repo/svc/tests/test_util.py"] = "x";
+  await merge(false);
+  assert.deepEqual(heads(files[PLAN]), ["T2 svc/b/util.py todo", "T1 svc/a/util.py done"]);
+});
+
 test("an item under Where may hold a space, backticks or a reason", async () => {
   const files = { "repo/src/My File.py": "x", "repo/src/b c.py": "x", "repo/src/d.py": "x" };
   const fs = { async read(p) { if (!(p in files)) throw new Error("missing"); return { status: "ok", text: files[p] }; }, async write(p, t) { files[p] = t; }, async create() {} };

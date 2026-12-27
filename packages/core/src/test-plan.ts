@@ -120,6 +120,7 @@ export function pathsOfItem(item: string): string[] {
   return [...new Set(guesses.map((g) => g.trim().replace(/^\.\//, "").replace(/\.$/, "")))].filter((g) => g !== "");
 }
 
+const TEST_FILE = "- Test file: ";
 const PLAN_MARK = "- Plan: ";
 /**
  * The line that says which plan a step is for: what the goal asks of this file (its test cases, else the goal's own
@@ -184,7 +185,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
     const lines = [`- Area: ${areaOf(path)}`];
     if (f.fns.length) lines.push(`- Functions: ${f.fns.slice(0, MAX_FUNCTIONS).join(", ")}${f.fns.length > MAX_FUNCTIONS ? `, +${f.fns.length - MAX_FUNCTIONS} more` : ""}`);
     const t = testFileFor(path, structure);
-    if (t) lines.push(`- Test file: ${freeTestFile(t, testFiles)}`);
+    if (t) lines.push(TEST_FILE + freeTestFile(t, testFiles));
     if (isChosen(path)) lines.push(planMark(goal ?? "", path));
     if (again) lines.push(AGAIN);
     else if (f.tested) lines.push("- The loop's goal names this file: write the tests it asks for in a new test file, also when other tests touch the file.");
@@ -194,12 +195,22 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   // A step that ended for another plan is open again for this one. Never during a run: its own steps have ended for good.
   const isStale = (s: Step) => moveFinished && s.status !== "todo" && isChosen(s.path) && files.has(s.path) && !s.body.includes(planMark(goal ?? "", s.path));
   const reopen = (s: Step): Step => ({ ...s, status: "todo", body: bodyOf(s.path, true) });
+  // The agent may forget the mark. Planning gave a chosen file a test file that was not there, so once it is there during
+  // the run, the step is done. Two sources can share that name: it is then the test of the first step that has it.
+  const testFileLine = (s: Step) => s.body.find((l) => l.startsWith(TEST_FILE));
+  const isWritten = (s: Step) => {
+    const line = testFileLine(s);
+    if (moveFinished || !line || !isChosen(s.path) || !testFiles.has(line.slice(TEST_FILE.length))) return false;
+    const sharing = prev.steps.filter((o) => testFileLine(o) === line);
+    return !sharing.some((o) => o.status === "done") && sharing.find((o) => o.status === "todo") === s;
+  };
   const ownSteps = new Set(prev.steps.map((s) => s.path));
   const keep: Step[] = finished.steps.filter((s) => isStale(s) && !ownSteps.has(s.path)).map(reopen);
   const stillFinished = finished.steps.filter((s) => !isStale(s));
   for (const s of prev.steps) {
     if (isStale(s)) { keep.push(reopen(s)); continue; }
     if (s.status !== "todo") { keep.push(s); continue; }
+    if (isWritten(s)) { keep.push({ ...s, status: "done" }); continue; }
     const f = files.get(s.path);
     // Gone, out of the map's scope, no logic or nothing Test Write takes: a todo step is dropped, never a finished one.
     if (!f || (!isChosen(s.path) && (notLogic(s.path) || (!f.tested && writerSkips(s.path))))) continue;
