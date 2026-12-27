@@ -3,6 +3,7 @@
 // marks its own step done or skipped; statuses, IDs and the agent's reason lines survive every regeneration.
 import { DEFAULT_MAX_FILE_LINES } from "./codegraph.ts";
 import { SKIP, ensureDir, type TestMap, type TestMapFs, type TestPlanInfo, type TestStructure } from "./testmap.ts";
+import { sha256Hex } from "./kit/sha256.ts";
 import { TEST_PLAN_PATH, isTestFileName, isTestPath } from "./protected.ts";
 
 export { TEST_PLAN_PATH };
@@ -108,23 +109,51 @@ function goalOrder(goal: string | null): (path: string) => number {
   };
 }
 
-/** The paths in the `Where:` list of the goal, as somebody may write them there: in backticks, with `./`, with a reason after it. */
-function goalPaths(goal: string | null): string[] {
-  return whereLines(goal).flatMap((l) => /^- `?(?:\.\/)?([^\s`:,]+)/.exec(l)?.[1].replace(/\.$/, "") || []);
+/**
+ * The path an item of the `Where:` list may mean, best guess first. Somebody may write it in backticks, with `./`, or with
+ * a reason after it, and a path can hold a space: which guess is right only the files (or the steps) tell.
+ */
+export function pathsOfItem(item: string): string[] {
+  const text = item.trim();
+  const quoted = /^`([^`]+)`/.exec(text)?.[1];
+  const guesses = quoted !== undefined ? [quoted] : [text, text.split(/:\s/)[0], /^[^\s:,]+/.exec(text)?.[0] ?? ""];
+  return [...new Set(guesses.map((g) => g.trim().replace(/^\.\//, "").replace(/\.$/, "")))].filter((g) => g !== "");
 }
 
-/** The test file of a gap: the file that would hold the tests is there already, and the writer never edits one. */
-function gapFileOf(testFile: string): string {
-  if (testFile.endsWith("Tests.swift")) return testFile.replace(/Tests\.swift$/, "GapTests.swift");
-  if (/_test\.go$/.test(testFile)) return testFile.replace(/_test\.go$/, "_gap_test.go");
-  return testFile.endsWith(".py") ? testFile.replace(/\.py$/, "_gap.py") : testFile.replace(/\.test\.(\w+)$/, ".gap.test.$1");
+const PLAN_MARK = "- Plan: ";
+/**
+ * The line that says which plan a step is for: what the goal asks of this file (its test cases, else the goal's own
+ * sentence). A step that is done for another plan does not count for this one; moving a file in the list changes nothing.
+ */
+export function planMark(goal: string, path: string): string {
+  const lines = goal.split("\n").map((l) => l.trim());
+  const at = lines.indexOf("Test cases:");
+  const cases = at === -1 ? [] : lines.slice(at + 1);
+  const n = /^(\d+)\. /.exec(cases.find((l) => /^\d+\. /.test(l) && l.replace(/^\d+\. /, "").startsWith(`${path} (`)) ?? "")?.[1];
+  const asked = n === undefined ? [] : cases.filter((l) => l.startsWith(`${n}.`) && /^\d+\.\d+ /.test(l)).map((l) => l.replace(/^\S+ /, ""));
+  return PLAN_MARK + sha256Hex(asked.length ? asked.join("\n") : lines.find((l) => l.startsWith("Goal:")) ?? "").slice(0, 8);
+}
+const AGAIN = "- An earlier step covered this file for another plan: write the tests the goal asks for now, in the new test file.";
+
+/** The test file of the `n`th gap: the files before it are there already, and the writer never edits one. */
+function gapFileOf(testFile: string, n: number): string {
+  const nth = n > 1 ? String(n) : "";
+  if (testFile.endsWith("Tests.swift")) return testFile.replace(/Tests\.swift$/, `Gap${nth}Tests.swift`);
+  if (/_test\.go$/.test(testFile)) return testFile.replace(/_test\.go$/, `_gap${nth}_test.go`);
+  return testFile.endsWith(".py") ? testFile.replace(/\.py$/, `_gap${nth}.py`) : testFile.replace(/\.test\.(\w+)$/, `.gap${nth}.test.$1`);
+}
+/** `testFile`, or the first gap file of it that is not taken. */
+function freeTestFile(testFile: string, taken: ReadonlySet<string>): string {
+  let file = testFile;
+  for (let n = 1; taken.has(file); n++) file = gapFileOf(testFile, n);
+  return file;
 }
 
 /**
  * Merges the map into the previous plan (and finished-steps file); see the module header for the rules. `present`: files
- * the goal names that are there, whether or not the map has them.
+ * the goal names that are there, whether or not the map has them. `taken`: test files that are there and not in the map.
  */
-export function mergeTestPlan(previousText: string | null, map: TestMap, structure: TestStructure, doneText: string | null = null, moveFinished = true, limit = DEFAULT_MAX_FILE_LINES, goal: string | null = null, present: readonly string[] = []): TestPlanText {
+export function mergeTestPlan(previousText: string | null, map: TestMap, structure: TestStructure, doneText: string | null = null, moveFinished = true, limit = DEFAULT_MAX_FILE_LINES, goal: string | null = null, present: readonly string[] = [], taken: readonly string[] = []): TestPlanText {
   const prev = parse(previousText);
   const finished = parse(doneText);
   const known = new Map<string, Step>();
@@ -149,24 +178,32 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   // Source files only: a test Test Write adds beside the code must not push its folder over the split threshold.
   const areaOf = areaIndex([...files.keys()].filter(eligible));
 
-  const testFiles = new Set(map.entries.flatMap((e) => e.testedBy));
-  const bodyOf = (path: string): string[] => {
+  const testFiles = new Set([...map.entries.flatMap((e) => e.testedBy), ...taken]);
+  const bodyOf = (path: string, again = false): string[] => {
     const f = files.get(path)!;
     const lines = [`- Area: ${areaOf(path)}`];
     if (f.fns.length) lines.push(`- Functions: ${f.fns.slice(0, MAX_FUNCTIONS).join(", ")}${f.fns.length > MAX_FUNCTIONS ? `, +${f.fns.length - MAX_FUNCTIONS} more` : ""}`);
     const t = testFileFor(path, structure);
-    if (t) lines.push(`- Test file: ${testFiles.has(t) ? gapFileOf(t) : t}`);
-    if (f.tested) lines.push("- The loop's goal names this file: write the tests it asks for in a new test file, also when other tests touch the file.");
+    if (t) lines.push(`- Test file: ${freeTestFile(t, testFiles)}`);
+    if (isChosen(path)) lines.push(planMark(goal ?? "", path));
+    if (again) lines.push(AGAIN);
+    else if (f.tested) lines.push("- The loop's goal names this file: write the tests it asks for in a new test file, also when other tests touch the file.");
     return lines;
   };
 
-  const keep: Step[] = [];
+  // A step that ended for another plan is open again for this one. Never during a run: its own steps have ended for good.
+  const isStale = (s: Step) => moveFinished && s.status !== "todo" && isChosen(s.path) && files.has(s.path) && !s.body.includes(planMark(goal ?? "", s.path));
+  const reopen = (s: Step): Step => ({ ...s, status: "todo", body: bodyOf(s.path, true) });
+  const ownSteps = new Set(prev.steps.map((s) => s.path));
+  const keep: Step[] = finished.steps.filter((s) => isStale(s) && !ownSteps.has(s.path)).map(reopen);
+  const stillFinished = finished.steps.filter((s) => !isStale(s));
   for (const s of prev.steps) {
+    if (isStale(s)) { keep.push(reopen(s)); continue; }
     if (s.status !== "todo") { keep.push(s); continue; }
     const f = files.get(s.path);
     // Gone, out of the map's scope, no logic or nothing Test Write takes: a todo step is dropped, never a finished one.
     if (!f || (!isChosen(s.path) && (notLogic(s.path) || (!f.tested && writerSkips(s.path))))) continue;
-    keep.push(f.tested && !isChosen(s.path) ? { ...s, status: "done" } : { ...s, body: bodyOf(s.path) });
+    keep.push(f.tested && !isChosen(s.path) ? { ...s, status: "done", body: s.body.filter((l) => !l.startsWith(PLAN_MARK)) } : { ...s, body: bodyOf(s.path, s.body.includes(AGAIN)) });
   }
   const refactorFirst: { path: string; loc: number }[] = [];
   const fresh: Step[] = [];
@@ -189,13 +226,16 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   // What the owner's plan names goes before every area.
   const named = new Map(todoAll.map((s) => [s.path, namedAt(s.path)]));
   const isNamed = (s: Step) => named.get(s.path) !== Infinity;
-  todoAll.sort((a, b) => (named.get(a.path)! - named.get(b.path)! || 0) || (rank(a.path) - rank(b.path) || 0) || (score.get(areaOf(b.path))! - score.get(areaOf(a.path))!) || areaOf(a.path).localeCompare(areaOf(b.path))
+  const isAgain = (s: Step) => Number(isNamed(s) && s.body.includes(AGAIN));
+  const isLater = (s: Step) => Number(!isNamed(s));
+  // Of those, the files no run has worked on go first.
+  todoAll.sort((a, b) => (isLater(a) - isLater(b)) || (isAgain(a) - isAgain(b)) || (named.get(a.path)! - named.get(b.path)! || 0) || (rank(a.path) - rank(b.path) || 0) || (score.get(areaOf(b.path))! - score.get(areaOf(a.path))!) || areaOf(a.path).localeCompare(areaOf(b.path))
     || (idOf(a) - idOf(b) || 0) || (untested(b.path)?.fanIn ?? 0) - (untested(a.path)?.fanIn ?? 0) || a.path.localeCompare(b.path));
   refactorFirst.sort((a, b) => b.loc - a.loc || a.path.localeCompare(b.path));
 
   const ended = keep.filter((s) => s.status !== "todo").sort((a, b) => a.id - b.id);
   const render = (s: Step) => [`### T${s.id} ${s.path} (status: ${s.status})`, ...s.body, ""];
-  const count = (st: StepStatus) => [...ended, ...finished.steps].filter((s) => s.status === st).length;
+  const count = (st: StepStatus) => [...ended, ...stillFinished].filter((s) => s.status === st).length;
   const areas = new Set(todoAll.map((s) => areaOf(s.path))).size;
   const tail = refactorFirst.length ? ["## Refactor first", "", `Over ${limit} lines: split before testing.`, ...refactorFirst.slice(0, 40).map((r) => `- ${r.path} (${r.loc} lines)`), ""] : [];
   const build = (listed: Step[], finishedHere: Step[]) => [
@@ -214,8 +254,9 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   // Finished steps move out only at planning time: mid-run the driver must still find the step in flight in the live plan.
   const moved = over && moveFinished ? ended : [];
   const out = build(listed, moved.length ? [] : ended);
-  const allDone = [...finished.steps, ...moved];
-  const done = allDone.length ? ["# Test plan — finished steps", "", ...allDone.flatMap(render)] : null;
+  const allDone = [...stillFinished, ...moved];
+  // Also when its last step was opened again, or the old one would stay in the file.
+  const done = allDone.length || finished.steps.length ? ["# Test plan — finished steps", "", ...allDone.flatMap(render)] : null;
   return {
     plan: out.join("\n").replace(/\n+$/, "\n"),
     done: done ? done.join("\n").replace(/\n+$/, "\n") : null,
@@ -238,12 +279,18 @@ async function readText(fs: TestMapFs, path: string): Promise<string | null> {
 export async function writeTestPlan(fs: TestMapFs, repoPrefix: string, map: TestMap, structure: TestStructure, moveFinished = true, limit = DEFAULT_MAX_FILE_LINES, goal: string | null = null, inputPath = ""): Promise<TestPlanInfo> {
   const at = (p: string) => (repoPrefix ? `${repoPrefix}/${p}` : p);
   const present: string[] = [];
-  for (const p of goalPaths(goal)) {
+  const taken: string[] = [];
+  for (const item of whereLines(goal)) for (const p of pathsOfItem(item.slice(2))) {
     // Only a file of this repository, inside the part of it the loop may work on.
     if (p.startsWith("/") || p.split("/").includes("..") || (inputPath && !p.startsWith(`${inputPath}/`) && p !== inputPath)) continue;
-    if (await readText(fs, at(p)) !== null) present.push(p);
+    if (await readText(fs, at(p)) === null) continue;
+    present.push(p);
+    // The map knows only test files that test something in it, so look for the names this file's step would get.
+    const t = testFileFor(p, structure);
+    if (t) for (let n = 0, file = t; await readText(fs, at(file)) !== null; file = gapFileOf(t, ++n)) taken.push(file);
+    break;
   }
-  const merged = mergeTestPlan(await readText(fs, at(TEST_PLAN_PATH)), map, structure, await readText(fs, at(TEST_PLAN_DONE_PATH)), moveFinished, limit, goal, present);
+  const merged = mergeTestPlan(await readText(fs, at(TEST_PLAN_PATH)), map, structure, await readText(fs, at(TEST_PLAN_DONE_PATH)), moveFinished, limit, goal, present, taken);
   await ensureDir(fs, at(TEST_PLAN_PATH).split("/").slice(0, -1).join("/"));
   await fs.write(at(TEST_PLAN_PATH), merged.plan, { expected_hash: null, force: true });
   if (merged.done !== null) await fs.write(at(TEST_PLAN_DONE_PATH), merged.done, { expected_hash: null, force: true });

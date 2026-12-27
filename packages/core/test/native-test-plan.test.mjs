@@ -8,7 +8,7 @@ import { decodeConfig } from "../src/model.ts";
 const entry = (path, fn = "f", over = {}) => ({ path, function: fn, line: 1, fanIn: 0, loc: 10, testedBy: [], ...over });
 const map = (entries) => ({ generatedAt: "", source: "graph", entries, untestedFunctions: 0, testedFunctions: 0, untestedFiles: 0, notes: [] });
 const structure = { generatedAt: "", status: "ok", notes: [], roots: [{ packageDir: "svc", testDir: "svc/tests", runner: "pytest", command: "pytest", languages: ["py"] }] };
-const heads = (text) => [...text.matchAll(/^### (T\d+) (\S+) \(status: (\w+)\)$/gm)].map((m) => `${m[1]} ${m[2]} ${m[3]}`);
+const heads = (text) => [...text.matchAll(/^### (T\d+) (.+?) \(status: (\w+)\)$/gm)].map((m) => `${m[1]} ${m[2]} ${m[3]}`);
 
 test("one step per untested file, area by area, with functions and the test file", () => {
   const m = map([
@@ -130,7 +130,7 @@ test("every file the goal names gets a step: tested by its name only, without fu
   const PLAN = "repo/llm-doc/loop/test/TEST-PLAN.md";
   const want = ["T1 render/render.py todo", "T2 tools/audit.mjs todo", "T3 svc/big.py todo", "T4 svc/a.py todo", "T5 ui/View.tsx todo", "T6 svc/free.py todo"];
   assert.deepEqual(heads(files[PLAN]), want);
-  assert.match(files[PLAN], /### T4 [^#]*- Test file: svc\/tests\/test_a_gap\.py\n- The loop's goal names this file/, "the writer never edits a test file that is there");
+  assert.match(files[PLAN], /### T4 [^#]*- Test file: svc\/tests\/test_a_gap\.py\n- Plan: \w{8}\n- The loop's goal names this file/, "the writer never edits a test file that is there");
   assert.doesNotMatch(files[PLAN], /Refactor first/);
 
   // Test Map Check merges again after each step: the ones still waiting must not count as done because "a test" is there.
@@ -146,6 +146,47 @@ test("every file the goal names gets a step: tested by its name only, without fu
   delete scoped[PLAN];
   await writeTestPlan({ ...fs, async read(p) { if (!(p in scoped)) throw new Error("missing"); return { status: "ok", text: scoped[p] }; }, async write(p, t) { scoped[p] = t; } }, "repo", map([entry("svc/free.py")]), structure, true, 500, goal, "svc");
   assert.deepEqual(heads(scoped[PLAN]).map((h) => h.split(" ")[1]), ["svc/big.py", "svc/a.py", "svc/free.py"], "nothing outside the loop's Input path");
+});
+
+test("a file finished for another plan gets a step again for this one, once, after the files no run has worked on", async () => {
+  const PLAN = "repo/llm-doc/loop/test/TEST-PLAN.md", DONE = "repo/llm-doc/loop/test/TEST-PLAN-DONE.md";
+  const names = ["a", "b", "c", "d", "e"];
+  const files = Object.fromEntries(names.map((n) => [`repo/svc/${n}.py`, "x"]));
+  const fs = { async read(p) { if (!(p in files)) throw new Error("missing"); return { status: "ok", text: files[p] }; }, async write(p, t) { files[p] = t; }, async create() {} };
+  const goal = (when, order = names) => ["Goal: Safe", "Where:", ...order.map((n) => `- svc/${n}.py`), "Test cases:", ...order.flatMap((n, i) => [`${i + 1}. svc/${n}.py (high risk): why`, `${i + 1}.1 Normal: ${when} ${n} -> ok`])].join("\n");
+  const m = map(names.map((n) => entry(`svc/${n}.py`, n, { testedBy: n === "a" ? ["svc/tests/test_a.py"] : [] })));
+  files[PLAN] = "# Test plan\n\n| nextId | 9 |\n\n### T1 svc/a.py (status: done)\n- Area: svc\n\n### T2 svc/b.py (status: skipped)\n- Skipped: too hard\n- Area: svc\n\n### T3 svc/c.py (status: blocked)\n- Area: svc\n";
+  files[DONE] = "# Test plan — finished steps\n\n### T4 svc/d.py (status: done)\n- Area: svc\n";
+  files["repo/svc/tests/test_a.py"] = files["repo/svc/tests/test_a_gap.py"] = files["repo/svc/tests/test_b.py"] = "x";
+  const run = (g, planning = true) => writeTestPlan(fs, "repo", m, structure, planning, 500, g);
+  await run(goal("one"));
+  assert.deepEqual(heads(files[PLAN]), ["T9 svc/e.py todo", "T1 svc/a.py todo", "T2 svc/b.py todo", "T3 svc/c.py todo", "T4 svc/d.py todo"]);
+  assert.deepEqual(heads(files[DONE]), [], "it is not in both files");
+  const steps = files[PLAN].split("### ");
+  const testFile = (id) => /- Test file: (.*)/.exec(steps.find((s) => s.startsWith(`${id} `)))[1];
+  assert.match(testFile("T1"), /\/test_a_gap2\.py$/, "the first gap file is there already");
+  assert.match(testFile("T2"), /\/test_b_gap\.py$/, "a test file the map does not know");
+  assert.doesNotMatch(files[PLAN], /too hard/);
+
+  // It ends for this plan: neither the check after a step nor the next run opens it again, also in another order.
+  files[PLAN] = files[PLAN].replace("a.py (status: todo)", "a.py (status: done)").replace("b.py (status: todo)", "b.py (status: skipped)");
+  await run(goal("one"), false);
+  assert.deepEqual(heads(files[PLAN]).slice(0, 3), ["T9 svc/e.py todo", "T3 svc/c.py todo", "T4 svc/d.py todo"], "the order stays");
+  await run(goal("one", [...names].reverse()));
+  assert.deepEqual(heads(files[PLAN]).slice(3), ["T1 svc/a.py done", "T2 svc/b.py skipped"]);
+  // Other cases are another plan, but a run in progress never opens its own steps.
+  const waiting = () => heads(files[PLAN]).filter((h) => h.endsWith("todo")).length;
+  await run(goal("two"), false);
+  assert.equal(waiting(), 3);
+  await run(goal("two"));
+  assert.equal(waiting(), 5);
+});
+
+test("an item under Where may hold a space, backticks or a reason", async () => {
+  const files = { "repo/src/My File.py": "x", "repo/src/b c.py": "x", "repo/src/d.py": "x" };
+  const fs = { async read(p) { if (!(p in files)) throw new Error("missing"); return { status: "ok", text: files[p] }; }, async write(p, t) { files[p] = t; }, async create() {} };
+  await writeTestPlan(fs, "repo", map([]), structure, true, 500, "Where:\n- src/My File.py\n- `./src/b c.py` with a reason\n- src/d.py: the reason");
+  assert.deepEqual(heads(files["repo/llm-doc/loop/test/TEST-PLAN.md"]), ["T1 src/My File.py todo", "T2 src/b c.py todo", "T3 src/d.py todo"]);
 });
 
 // ---- the Test recipe of the shared step driver
