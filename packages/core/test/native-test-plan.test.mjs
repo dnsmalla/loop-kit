@@ -90,11 +90,34 @@ test("a plan over ~250 lines keeps the next 40 todo steps and moves finished one
   assert.equal(ids.size, 41, "ids are unique across both files");
 });
 
+test("the files under Where in the loop's goal come first, in that order; no other list of the goal moves a file", () => {
+  const files = [entry("a/x.py", "x", { fanIn: 9 }), entry("b/pay.py"), entry("b/pay.pyx.py"), entry("lib/b/pay.py"), entry("c/tax.py"), entry("c/old.py")];
+  const goal = "Goal: Prove the money code.\nWhere:\n- ./c/tax.py: the rates\n- `b/pay.py`.\nConstraints:\n- Leave c/old.py alone\nSuggested order:\n1. b/pay.py";
+  const paths = (text) => heads(text).map((h) => h.split(" ")[1]);
+  const plain = paths(mergeTestPlan(null, map(files), structure).plan);
+  assert.equal(plain[0], "a/x.py");
+  const { plan } = mergeTestPlan(null, map(files), structure, null, true, 500, goal);
+  assert.deepEqual(paths(plan).slice(0, 2), ["c/tax.py", "b/pay.py"]);
+  assert.deepEqual(paths(plan).slice(2), plain.filter((p) => p !== "c/tax.py" && p !== "b/pay.py"), "the others keep their order");
+  assert.deepEqual(paths(mergeTestPlan(null, map(files), structure, null, true, 500, "Test b/pay.py well").plan), plain, "a goal in free words orders nothing");
+});
+
+test("a file the goal names is listed also when 40 older steps are waiting, and is the next step", () => {
+  const files = Array.from({ length: 100 }, (_, i) => entry(`a/f${String(i).padStart(3, "0")}.py`));
+  const first = mergeTestPlan(null, map(files), structure).plan;
+  assert.ok(!first.includes("a/f099.py"));
+  const next = mergeTestPlan(first, map(files), structure, null, true, 500, "Where:\n- a/f099.py").plan;
+  assert.equal(heads(next)[0], "T41 a/f099.py todo");
+  assert.equal(heads(next).length, 41);
+});
+
 test("writeTestPlan reads the previous plan and writes both files", async () => {
   const files = {};
   const fs = { async read(p) { if (!(p in files)) throw new Error("missing"); return { status: "ok", text: files[p] }; }, async write(p, t) { files[p] = t; }, async create() {} };
   await writeTestPlan(fs, "repo", map([entry("a/x.py")]), structure);
   assert.match(files["repo/llm-doc/loop/test/TEST-PLAN.md"], /### T1 a\/x\.py \(status: todo\)/);
+  await writeTestPlan(fs, "repo", map([entry("a/x.py"), entry("b/y.py")]), structure, true, 500, "Where:\n- b/y.py");
+  assert.equal(heads(files["repo/llm-doc/loop/test/TEST-PLAN.md"])[0], "T2 b/y.py todo");
 });
 
 // ---- the Test recipe of the shared step driver

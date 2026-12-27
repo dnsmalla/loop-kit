@@ -83,8 +83,28 @@ function areaIndex(paths: Iterable<string>): (path: string) => string {
   };
 }
 
+/**
+ * The place of a path in the `Where:` list of the loop's goal (a plan the owner made, see goal-plan.ts in the app), or
+ * Infinity. Only that list counts: a goal can also name a file to leave alone.
+ */
+function goalOrder(goal: string | null): (path: string) => number {
+  const lines = (goal ?? "").split("\n");
+  const at = lines.findIndex((l) => l.trim() === "Where:");
+  const rest = at === -1 ? [] : lines.slice(at + 1);
+  const end = rest.findIndex((l) => !l.startsWith("- "));
+  const where = (end === -1 ? rest : rest.slice(0, end)).join("\n");
+  return (path) => {
+    for (let i = where.indexOf(path); i !== -1; i = where.indexOf(path, i + 1)) {
+      // The whole path, not the end of a longer one (`./` is the same path) or the start of another name.
+      const before = where.slice(0, i).replace(/(^|[^\w./-])\.\/$/, "$1");
+      if (!/[\w./-]$/.test(before) && !/^(?:[\w/-]|\.\w)/.test(where.slice(i + path.length, i + path.length + 2))) return i;
+    }
+    return Infinity;
+  };
+}
+
 /** Merges the map into the previous plan (and finished-steps file); see the module header for the rules. */
-export function mergeTestPlan(previousText: string | null, map: TestMap, structure: TestStructure, doneText: string | null = null, moveFinished = true, limit = DEFAULT_MAX_FILE_LINES): TestPlanText {
+export function mergeTestPlan(previousText: string | null, map: TestMap, structure: TestStructure, doneText: string | null = null, moveFinished = true, limit = DEFAULT_MAX_FILE_LINES, goal: string | null = null): TestPlanText {
   const prev = parse(previousText);
   const finished = parse(doneText);
   const known = new Map<string, Step>();
@@ -137,7 +157,11 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   for (const s of known.values()) started.set(areaOf(s.path), Math.min(started.get(areaOf(s.path)) ?? Infinity, s.id));
   const rank = (path: string) => started.get(areaOf(path)) ?? Infinity;
   const idOf = (s: Step) => (s.id === 0 ? Infinity : s.id);
-  todoAll.sort((a, b) => (rank(a.path) - rank(b.path) || 0) || (score.get(areaOf(b.path))! - score.get(areaOf(a.path))!) || areaOf(a.path).localeCompare(areaOf(b.path))
+  // What the owner's plan names goes before every area.
+  const namedAt = goalOrder(goal);
+  const named = new Map(todoAll.map((s) => [s.path, namedAt(s.path)]));
+  const isNamed = (s: Step) => named.get(s.path) !== Infinity;
+  todoAll.sort((a, b) => (named.get(a.path)! - named.get(b.path)! || 0) || (rank(a.path) - rank(b.path) || 0) || (score.get(areaOf(b.path))! - score.get(areaOf(a.path))!) || areaOf(a.path).localeCompare(areaOf(b.path))
     || (idOf(a) - idOf(b) || 0) || (untested(b.path)?.fanIn ?? 0) - (untested(a.path)?.fanIn ?? 0) || a.path.localeCompare(b.path));
   refactorFirst.sort((a, b) => b.loc - a.loc || a.path.localeCompare(b.path));
 
@@ -157,7 +181,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   // Numbers are given only to listed steps, so an unlisted file takes the next free number when it is listed.
   const over = build(todoAll, ended).length > LIVE_LINE_LIMIT;
   let room = LIVE_TODO_STEPS - todoAll.filter((s) => s.id !== 0).length;
-  const listed = over ? todoAll.filter((s) => s.id !== 0 || room-- > 0) : todoAll;
+  const listed = over ? todoAll.filter((s) => s.id !== 0 || room-- > 0 || isNamed(s)) : todoAll;
   for (const s of listed) if (s.id === 0) s.id = nextId++;
   // Finished steps move out only at planning time: mid-run the driver must still find the step in flight in the live plan.
   const moved = over && moveFinished ? ended : [];
@@ -183,9 +207,9 @@ async function readText(fs: TestMapFs, path: string): Promise<string | null> {
 }
 
 /** Reads the previous plan, merges the map into it and writes TEST-PLAN.md (and TEST-PLAN-DONE.md when it holds steps). */
-export async function writeTestPlan(fs: TestMapFs, repoPrefix: string, map: TestMap, structure: TestStructure, moveFinished = true, limit = DEFAULT_MAX_FILE_LINES): Promise<TestPlanInfo> {
+export async function writeTestPlan(fs: TestMapFs, repoPrefix: string, map: TestMap, structure: TestStructure, moveFinished = true, limit = DEFAULT_MAX_FILE_LINES, goal: string | null = null): Promise<TestPlanInfo> {
   const at = (p: string) => (repoPrefix ? `${repoPrefix}/${p}` : p);
-  const merged = mergeTestPlan(await readText(fs, at(TEST_PLAN_PATH)), map, structure, await readText(fs, at(TEST_PLAN_DONE_PATH)), moveFinished, limit);
+  const merged = mergeTestPlan(await readText(fs, at(TEST_PLAN_PATH)), map, structure, await readText(fs, at(TEST_PLAN_DONE_PATH)), moveFinished, limit, goal);
   await ensureDir(fs, at(TEST_PLAN_PATH).split("/").slice(0, -1).join("/"));
   await fs.write(at(TEST_PLAN_PATH), merged.plan, { expected_hash: null, force: true });
   if (merged.done !== null) await fs.write(at(TEST_PLAN_DONE_PATH), merged.done, { expected_hash: null, force: true });
