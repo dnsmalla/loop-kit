@@ -114,7 +114,7 @@
           },
           {
             "defaultKey": "test-write",
-            "defaultRevision": 3,
+            "defaultRevision": 4,
             "enabled": true,
             "id": "test/test-write",
             "isDefault": true,
@@ -484,7 +484,7 @@
           {
             "allowsRepair": false,
             "defaultKey": "refactor-plan",
-            "defaultRevision": 9,
+            "defaultRevision": 10,
             "enabled": true,
             "id": "refactor/refactor-plan",
             "isDefault": true,
@@ -536,7 +536,7 @@
           },
           {
             "defaultKey": "refactor-test-write",
-            "defaultRevision": 6,
+            "defaultRevision": 7,
             "enabled": true,
             "id": "refactor/refactor-test-write",
             "isDefault": true,
@@ -565,7 +565,7 @@
           },
           {
             "defaultKey": "refactor-apply",
-            "defaultRevision": 5,
+            "defaultRevision": 6,
             "enabled": true,
             "id": "refactor/refactor-apply",
             "isDefault": true,
@@ -580,7 +580,7 @@
           },
           {
             "defaultKey": "refactor-conform",
-            "defaultRevision": 3,
+            "defaultRevision": 4,
             "enabled": true,
             "id": "refactor/refactor-conform",
             "isDefault": true,

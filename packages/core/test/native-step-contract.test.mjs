@@ -216,7 +216,7 @@ test("plan Files keep extensionless files and parentheses inside a path", async 
 test("test-gap-writer: the plan mode's Covered line names its step before the path", async () => {
   const exists = async (p) => p === "src/a.py";
   for (const reply of ["Covered: T3 src/a.py — totals", "Covered: T12 `src/a.py` — totals", "Covered: none — T3 every function is trivial", "Covered: src/a.py — totals"]) {
-    assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists })), null, reply);
+    assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists, createdPaths: ["tests/test_a.py"] })), null, reply);
   }
   assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: "Covered: T3 src/missing.py — x", exists })), "Covered names src/missing.py but that file does not exist");
 });
@@ -241,7 +241,7 @@ test("test-gap-writer: a Covered line that names a file only to say none was wri
 test("test-gap-writer: a Covered line set in bold or code is still read; the prompt's example quoted back is not", async () => {
   const exists = async (p) => p === "src/a.py";
   for (const reply of ["`Covered: T2 src/a.py — totals`", "**Covered: T2 src/a.py — totals.**", "**Covered:** T2 src/a.py — totals", "__Covered:__ none — T2 trivial"]) {
-    assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists })), null, reply);
+    assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists, createdPaths: ["tests/test_a.py"] })), null, reply);
   }
   assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: "End with `Covered: none — T<n> <reason>`.", exists })), "the reply has no 'Covered:' line");
 });
@@ -250,7 +250,7 @@ test("test-gap-writer: only the example line with placeholders is ignored, where
   const exists = async (p) => p === "src/a.py";
   const quoted = "I will end with `Covered: T<n> <path> — <behaviours>`.";
   assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: quoted, exists })), "the reply has no 'Covered:' line");
-  assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: `${quoted}\nCovered: T2 src/a.py — totals`, exists })), null);
+  assert.equal(await checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: `${quoted}\nCovered: T2 src/a.py — totals`, exists, createdPaths: ["tests/test_a.py"] })), null);
 });
 
 test("refactor-apply: the last line that starts with Applied names the batch, not an earlier mention", async () => {
@@ -273,4 +273,20 @@ test("test-gap-writer: a bare Covered heading over the result line names nothing
   const run = (reply) => checkSkillResult(input({ skillId: "skills/test-gap-writer", reply, exists: async (p) => p === "utils.py" }));
   assert.equal(await run("**Covered:**\n- `Covered: utils.py — money, line (tests/test_utils.py)`"), null);
   assert.match(await run("**Covered:**\nall of it"), /no 'Covered:' line/);
+});
+
+test("test-gap-writer: a step called covered without a test file is refused, but not when it writes nothing or fixes its own test", async () => {
+  const run = (over) => checkSkillResult(input({ skillId: "skills/test-gap-writer", reply: "Covered: T3 src/a.py — totals", changedPaths: ["llm-doc/loop/test/TEST-PLAN.md"], ...over }));
+  const none = "Covered names a step of the plan, but no test file was written";
+  assert.equal(await run(), none);
+  assert.equal(await run({ createdPaths: ["tests/fixtures/data.json"] }), none);
+  for (const made of ["tests/test_a.py", "src/a_test.go", "Tests/ATests.swift", "tests/a.test.mjs", "tests/a.rs"]) assert.equal(await run({ createdPaths: [made] }), null, made);
+  assert.equal(await run({ wroteTestBefore: true }), null, "a fix round");
+  assert.equal(await run({ reply: "Covered: none — T3 every function is trivial" }), null);
+  assert.equal(await run({ reply: "Covered: src/a.py — totals" }), null, "a refactor batch or a single task may be covered already");
+});
+
+test("refactor-planner in a scoped Loop: only waiting batches must be inside the input path", async () => {
+  const at = (status) => SCOPED_PLAN.replace("tidy (status: todo)", `tidy (status: ${status})`);
+  for (const status of ["done", "skipped", "blocked"]) assert.equal(await checkSkillResult(input({ readPlan: async () => at(status), inputPath: "src/billing" })), null, status);
 });

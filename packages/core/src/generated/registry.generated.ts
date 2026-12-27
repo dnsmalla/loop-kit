@@ -36,9 +36,17 @@ export const TASKS: readonly TaskDef[] = [
       "status": "available",
       "reason": null
     },
-    "revision": 1,
+    "revision": 9,
     "knownPromptHashes": [
-      "25931fecd4e0fedab15998772b6c65cb9634444e69d5b8f5f1b3fc0ce435d21f"
+      "25931fecd4e0fedab15998772b6c65cb9634444e69d5b8f5f1b3fc0ce435d21f",
+      "05d7da82ddae1001a11054778ac6fd095d2d932bdc9fc5646e82d9a514cf5ce3",
+      "16a2bcd8c1bfd27a67e8c57f00063c1c2ffa9a688fb9ec8df51c1c835683b21a",
+      "84a7ad785657b77e18b92b537b9c7a9a1c0cfc569a0eaf55c5039f43c1c05d46",
+      "24c993f94880407464c72dc71c144ad9833fff9afc2d21088eb7711e6fab2028",
+      "2bc67991d3dc88ee52a996338161f3ae765aede0d92ec45a9263aabbe2f241ad",
+      "2ed14937a44201c014fc5e681309c4d050209024f3bacb81825f36353a06dba6",
+      "fc7223d5ecc5a5c840f824c5abacbe00e91a3664498be9f60ea256657d655558",
+      "fbe5ea2e7aa13f50c314e5310030f18cb308572ab3aa223d3fc0fe307c784fda"
     ]
   },
   {
@@ -593,10 +601,11 @@ export const TASKS: readonly TaskDef[] = [
       "status": "available",
       "reason": null
     },
-    "revision": 5,
+    "revision": 6,
     "knownPromptHashes": [
       "ea584195d007675744fbe713a32562df8f483620f6d6f6060b397a2b6fabb2df",
-      "2017f2ffbf098ece013603e94b101bc77e25f238a51b4e0601bdc03c7d6ca83b"
+      "2017f2ffbf098ece013603e94b101bc77e25f238a51b4e0601bdc03c7d6ca83b",
+      "c90f54f5b51ff46eb38d2ee8c2924bd006d9cabba2f07b298b8fc19c1cb620ad"
     ]
   },
   {
@@ -633,11 +642,12 @@ export const TASKS: readonly TaskDef[] = [
       "status": "available",
       "reason": null
     },
-    "revision": 3,
+    "revision": 4,
     "knownPromptHashes": [
       "f3c22277386b8a4c883319fe84e91d141f2e5cea676098fd0d09a918f9014caf",
       "0016e60f1b1c93868027acdfba0448c184461cdc378006c50b58182861522dc7",
-      "bd5aaa4b482d460ef6880c7de28b7d6067015242991f24ce689c1b9c76616525"
+      "bd5aaa4b482d460ef6880c7de28b7d6067015242991f24ce689c1b9c76616525",
+      "7bc0d75fe1face2af54f1208d4a183557820fb691dfa7506e603328ce7a523d8"
     ]
   },
   {
@@ -674,13 +684,14 @@ export const TASKS: readonly TaskDef[] = [
       "status": "available",
       "reason": null
     },
-    "revision": 9,
+    "revision": 10,
     "knownPromptHashes": [
       "3f01b3ca6fe917820028ad627553dfcbe55e71b8d045170f606995d6a7457050",
       "b698d420392b8fa77f43e9e48d2b188333f7a143811f2d1fa68e490f6a6c1cbb",
       "eb5f6b3a95ea4c96a5af500d5d39331462a20ccb2c0f4a21b92b850a49949d5d",
       "f85c4f17d236b8efe2ee6c715b657ff28d01b9bec9bf1c5daf91c3b2fc636bc5",
-      "a5097dff4e78238f517e4b58bc68249e4e019f536952103df31a44ac311a9ce6"
+      "a5097dff4e78238f517e4b58bc68249e4e019f536952103df31a44ac311a9ce6",
+      "3cd330029da1c098e34bebdc210022d768ee8069f6883d4978719aaa2b6e3e42"
     ]
   },
   {
@@ -717,11 +728,12 @@ export const TASKS: readonly TaskDef[] = [
       "status": "available",
       "reason": null
     },
-    "revision": 6,
+    "revision": 7,
     "knownPromptHashes": [
       "8150a528487348f9cf6e51ac1fc936d96e8ea2875ce11e41eab310db202e4183",
       "c5b7b0d2053da619905fcd988a5e82b3bbdce2896057b36a4f1278f269e84aa2",
-      "8821c36cd8361f33c74eecd897d781b7ac5c02194dac12cff41975c6073f4d28"
+      "8821c36cd8361f33c74eecd897d781b7ac5c02194dac12cff41975c6073f4d28",
+      "b334f038adc5480f7f689989d32c348a24e73a64cdc9912748434ed8770517d3"
     ]
   },
   {
@@ -843,10 +855,11 @@ export const TASKS: readonly TaskDef[] = [
       "status": "available",
       "reason": null
     },
-    "revision": 3,
+    "revision": 4,
     "knownPromptHashes": [
       "455912ceb0fd79bb27c0d5f6f6beac90776a100bcdf4c47fb0b7c2170ea71d82",
-      "ad95bf94233e5e9f76424fa4e6c97a610f07c128e0c90dec1da7b0d596bc615f"
+      "ad95bf94233e5e9f76424fa4e6c97a610f07c128e0c90dec1da7b0d596bc615f",
+      "87ab836b9faa78adf8a0bd9a7782b209b7c063fc17f7ec0c3457094a107d4515"
     ]
   },
   {

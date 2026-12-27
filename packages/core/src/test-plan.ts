@@ -37,6 +37,25 @@ function parse(text: string | null): { steps: Step[]; nextId: number } {
 
 const FAMILY: Record<string, string> = { py: "pytest", swift: "xctest", go: "go", rs: "cargo", ts: "npm", tsx: "npm", js: "npm", mjs: "npm", cjs: "npm" };
 
+/**
+ * The line that marks a Refactoring batch as one of the owner's plan: what its `Suggested order:` list says. Null when
+ * the goal has no such list.
+ */
+export function orderMark(goal: string | null): string | null {
+  const { steps } = splitOrder(goal ?? "");
+  return steps.length ? PLAN_MARK + sha256Hex(steps.join("\n")).slice(0, 8) : null;
+}
+/** The goal without its `Suggested order:` list, for a run that has a task of its own. */
+export const withoutOrder = (goal: string): string => splitOrder(goal).rest;
+function splitOrder(goal: string): { steps: string[]; rest: string } {
+  const lines = goal.split("\n");
+  const at = lines.findIndex((l) => l.trim() === "Suggested order:");
+  if (at === -1) return { steps: [], rest: goal };
+  let end = at + 1;
+  while (end < lines.length && /^\s*\d+\. /.test(lines[end])) end++;
+  return { steps: lines.slice(at + 1, end).map((l) => l.trim()), rest: [...lines.slice(0, at), ...lines.slice(end)].join("\n").trim() };
+}
+
 /** Where the new test goes, from the structure's test roots; null when no root of the file's language owns its package. */
 function testFileFor(path: string, structure: TestStructure): string | null {
   const ext = path.split(".").pop() ?? "";
@@ -47,10 +66,12 @@ function testFileFor(path: string, structure: TestStructure): string | null {
   if (!root || family === "cargo") return null;
   const base = path.split("/").pop()!.replace(/\.[^.]+$/, "");
   const dir = path.split("/").slice(0, -1).join("/");
-  if (family === "pytest") return `${root.testDir}/test_${base}.py`;
+  // Not beside a `unit` folder: a pytest.ini that names tests/unit never collects a file next to it.
+  if (family === "pytest") return `${root.unitDir ?? root.testDir}/test_${base}.py`;
   if (family === "xctest") return `${root.testDir}/${base.charAt(0).toUpperCase()}${base.slice(1)}Tests.swift`;
   if (family === "go") return `${dir ? `${dir}/` : ""}${base}_test.go`;
-  return `${root.testDir}/${base}.test.${ext === "ts" || ext === "tsx" ? "ts" : "mjs"}`;
+  // Jest before version 30 does not look for .mjs tests.
+  return `${root.testDir}/${base}.test.${ext === "ts" || ext === "tsx" ? "ts" : root.runner === "jest" && ext !== "mjs" ? "js" : "mjs"}`;
 }
 
 /** Usage examples and root setup scripts: runnable, but not the project's logic, so they never take a step. */
@@ -84,10 +105,11 @@ function areaIndex(paths: Iterable<string>): (path: string) => string {
   };
 }
 
-/** The items of the `Where:` list of the goal. */
-function whereLines(goal: string | null): string[] {
+const whereLines = (goal: string | null): string[] => itemsUnder(goal, "Where:");
+/** The `- ` lines of the list called `title` in the goal. */
+function itemsUnder(goal: string | null, title: string): string[] {
   const lines = (goal ?? "").split("\n");
-  const at = lines.findIndex((l) => l.trim() === "Where:");
+  const at = lines.findIndex((l) => l.trim() === title);
   const rest = at === -1 ? [] : lines.slice(at + 1);
   const end = rest.findIndex((l) => !l.startsWith("- "));
   return end === -1 ? rest : rest.slice(0, end);
@@ -127,12 +149,19 @@ const PLAN_MARK = "- Plan: ";
  * sentence). A step that is done for another plan does not count for this one; moving a file in the list changes nothing.
  */
 export function planMark(goal: string, path: string): string {
+  const asked = casesOf(goal, path).map((l) => l.replace(/^\S+ /, ""));
+  return PLAN_MARK + sha256Hex(asked.length ? asked.join("\n") : goal.split("\n").map((l) => l.trim()).find((l) => l.startsWith("Goal:")) ?? "").slice(0, 8);
+}
+/** The cases the goal lists for `path`: the `1.2 Limit: …` lines under its `1. <path> (high risk)` line. */
+function casesOf(goal: string, path: string): string[] {
   const lines = goal.split("\n").map((l) => l.trim());
   const at = lines.indexOf("Test cases:");
   const cases = at === -1 ? [] : lines.slice(at + 1);
-  const n = /^(\d+)\. /.exec(cases.find((l) => /^\d+\. /.test(l) && l.replace(/^\d+\. /, "").startsWith(`${path} (`)) ?? "")?.[1];
-  const asked = n === undefined ? [] : cases.filter((l) => l.startsWith(`${n}.`) && /^\d+\.\d+ /.test(l)).map((l) => l.replace(/^\S+ /, ""));
-  return PLAN_MARK + sha256Hex(asked.length ? asked.join("\n") : lines.find((l) => l.startsWith("Goal:")) ?? "").slice(0, 8);
+  for (const l of cases) {
+    const head = /^(\d+)\. (.+?) \(/.exec(l);
+    if (head && pathsOfItem(head[2]).includes(path)) return cases.filter((c) => c.startsWith(`${head[1]}.`) && /^\d+\.\d+ /.test(c));
+  }
+  return [];
 }
 const AGAIN = "- An earlier step covered this file for another plan: write the tests the goal asks for now, in the new test file.";
 
@@ -174,19 +203,32 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   // The owner chose these files, so each gets a step: "tested" can be a guess (a test elsewhere calls a function of the same name).
   const namedAt = goalOrder(goal);
   const isChosen = (path: string) => namedAt(path) !== Infinity;
+  // The owner's plan says not to test these.
+  const leftOut = new Set(itemsUnder(goal, "Not tested:").flatMap((l) => pathsOfItem(l.slice(2))));
   const untested = (path: string) => { const f = files.get(path); return f !== undefined && !f.tested ? f : null; };
   const eligible = (path: string) => !isTestPath(path) && !isTestFileName(path) && !vendored(path) && !notLogic(path);
   // Source files only: a test Test Write adds beside the code must not push its folder over the split threshold.
   const areaOf = areaIndex([...files.keys()].filter(eligible));
 
   const testFiles = new Set([...map.entries.flatMap((e) => e.testedBy), ...taken]);
+  /** The test files this merge has given to a step. */
+  const given = new Set<string>();
   const bodyOf = (path: string, again = false): string[] => {
     const f = files.get(path)!;
     const lines = [`- Area: ${areaOf(path)}`];
     if (f.fns.length) lines.push(`- Functions: ${f.fns.slice(0, MAX_FUNCTIONS).join(", ")}${f.fns.length > MAX_FUNCTIONS ? `, +${f.fns.length - MAX_FUNCTIONS} more` : ""}`);
     const t = testFileFor(path, structure);
-    if (t) lines.push(TEST_FILE + freeTestFile(t, testFiles));
-    if (isChosen(path)) lines.push(planMark(goal ?? "", path));
+    if (t) {
+      // Two sources of the same name must not share a test file: the second step would find it written.
+      const file = freeTestFile(t, new Set([...testFiles, ...given]));
+      given.add(file);
+      lines.push(TEST_FILE + file);
+    }
+    if (isChosen(path)) {
+      lines.push(planMark(goal ?? "", path));
+      const cases = casesOf(goal ?? "", path);
+      if (cases.length) lines.push("- Cases:", ...cases.map((c) => `  - ${c}`));
+    }
     if (again) lines.push(AGAIN);
     else if (f.tested) lines.push("- The loop's goal names this file: write the tests it asks for in a new test file, also when other tests touch the file.");
     return lines;
@@ -213,7 +255,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
     if (isWritten(s)) { keep.push({ ...s, status: "done" }); continue; }
     const f = files.get(s.path);
     // Gone, out of the map's scope, no logic or nothing Test Write takes: a todo step is dropped, never a finished one.
-    if (!f || (!isChosen(s.path) && (notLogic(s.path) || (!f.tested && writerSkips(s.path))))) continue;
+    if (!f || (!isChosen(s.path) && (notLogic(s.path) || leftOut.has(s.path) || (!f.tested && writerSkips(s.path))))) continue;
     keep.push(f.tested && !isChosen(s.path) ? { ...s, status: "done", body: s.body.filter((l) => !l.startsWith(PLAN_MARK)) } : { ...s, body: bodyOf(s.path, s.body.includes(AGAIN)) });
   }
   const refactorFirst: { path: string; loc: number }[] = [];
@@ -221,7 +263,7 @@ export function mergeTestPlan(previousText: string | null, map: TestMap, structu
   for (const [path, f] of files) {
     if (known.has(path) || isTestPath(path) || isTestFileName(path) || vendored(path)) continue;
     if (isChosen(path)) { fresh.push({ id: 0, path, status: "todo", body: bodyOf(path) }); continue; }
-    if (f.tested || notLogic(path)) continue;
+    if (f.tested || notLogic(path) || leftOut.has(path)) continue;
     if (f.loc > limit) { refactorFirst.push({ path, loc: f.loc }); continue; }
     if (!writerSkips(path)) fresh.push({ id: 0, path, status: "todo", body: bodyOf(path) });
   }

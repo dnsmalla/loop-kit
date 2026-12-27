@@ -10,7 +10,7 @@ import { GRAPH_READ_MAX } from "./codegraph.ts";
 import { plural } from "./kit/format.ts";
 import { ANSI } from "./lint-baseline.ts";
 
-export interface TestRoot { packageDir: string; testDir: string; runner: string; command: string; languages: string[] }
+export interface TestRoot { packageDir: string; testDir: string; /** pytest only: the folder in testDir that new unit tests go to. */ unitDir?: string; runner: string; command: string; languages: string[] }
 export interface TestStructure { generatedAt: string; roots: TestRoot[]; status: "ok" | "missing"; notes: string[] }
 export type TestMapFs = Pick<FsApi, "read" | "list" | "create" | "write">;
 
@@ -88,7 +88,7 @@ export async function detectTestStructure(fs: TestMapFs, repoPrefix: string, now
     const pyDir = await firstDir(fs, base, ["tests", "test"]);
     // conftest.py usually sits inside the tests folder rather than next to it.
     if (await pytestConfigured(fs, base) || (pyDir !== null && await file(fs, join(base, `${pyDir}/conftest.py`)) !== null)) {
-      if (pyDir) roots.push({ packageDir: pkg, testDir: `${pkg ? `${pkg}/` : ""}${pyDir}`, runner: "pytest", command: pkg ? `cd ${cdArg(pkg)} && ${pytestCommand()}` : pytestCommand(), languages: ["py"] });
+      if (pyDir) roots.push({ packageDir: pkg, testDir: `${pkg ? `${pkg}/` : ""}${pyDir}`, ...(await isDir(fs, join(base, `${pyDir}/unit`)) ? { unitDir: `${pkg ? `${pkg}/` : ""}${pyDir}/unit` } : {}), runner: "pytest", command: pkg ? `cd ${cdArg(pkg)} && ${pytestCommand()}` : pytestCommand(), languages: ["py"] });
       else notes.push(`${label}: pytest configured but no tests directory`);
     }
     if (await file(fs, `${join(base, "go.mod")}`) !== null) roots.push({ packageDir: pkg, testDir: pkg || ".", runner: "go", command: pkg ? `cd ${cdArg(pkg)} && go test ./...` : "go test ./...", languages: ["go"] });
@@ -100,7 +100,7 @@ export async function detectTestStructure(fs: TestMapFs, repoPrefix: string, now
 function renderMarkdown(s: TestStructure): string {
   const lines = ["# Test structure", "", `Status: **${s.status}**`, ""];
   if (!s.roots.length) lines.push("No test roots detected.");
-  for (const r of s.roots) lines.push(`## ${r.packageDir || "."}`, "", `- Test directory: \`${r.testDir}\``, `- Runner: ${r.runner}`, `- Command: \`${r.command}\``, `- Languages: ${r.languages.join(", ")}`, "");
+  for (const r of s.roots) lines.push(`## ${r.packageDir || "."}`, "", `- Test directory: \`${r.testDir}\``, ...(r.unitDir ? [`- New unit tests: \`${r.unitDir}\``] : []), `- Runner: ${r.runner}`, `- Command: \`${r.command}\``, `- Languages: ${r.languages.join(", ")}`, "");
   if (s.notes.length) lines.push("## Notes", "", ...s.notes.map((n) => `- ${n}`));
   return lines.join("\n") + "\n";
 }

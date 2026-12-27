@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { orderMark } from "../src/test-plan.ts";
 import assert from "node:assert/strict";
 import { initialProjectStore } from "../src/templates.ts";
 import { createStageDeps, createdPytestInisWithoutCompetingConfig } from "../src/stage-exec.ts";
@@ -819,7 +820,7 @@ test("a test writer's fix round may edit the tests it created earlier in the run
   ];
   const sent = [];
   const core = { async request(_path, opts) { sent.push(opts.body.message); return replies[sent.length - 1]; } };
-  const { fs } = fakeFs({ "system/loop-worktrees/r1/tests/test_new.py": '@pytest.mark.xfail(strict=True, reason="defect: abstract methods are not implemented")\ndef test_a(): ...' });
+  const { fs } = fakeFs({ "system/loop-worktrees/r1/tests/test_new.py": '// test.todo: { todo: \'defect: loses "the" cent\' }\n@pytest.mark.xfail(strict=True, reason="defect: abstract methods are not implemented")\ndef test_a(): ...' });
   const { ctx, log } = ctxOf({ host, core, fs });
   const loop = { ...loopOf([stage()]), defaultKey: "refactor" };
   const writer = stage({ id: "g1", name: "Refactor Test Write", kind: "skill", command: null, skillId: "skills/test-gap-writer" });
@@ -833,6 +834,7 @@ test("a test writer's fix round may edit the tests it created earlier in the run
   assert.match(sent[1], /fix round[\s\S]*tests\/test_new\.py/);
   assert.doesNotMatch(sent[0], /fix round/);
   assert.ok(log.some((l) => /defect pinned .*tests\/test_new\.py: abstract methods are not implemented/.test(l)), log.join("\n"));
+  assert.ok(log.some((l) => /defect pinned .*: loses "the" cent/.test(l)), "any language's form");
   // The next step (a run of the stage without loopback) may not rewrite the previous step's test.
   await deps.runStage(writer, []);
   const after = calls.filter(([c]) => c === "loop_revert_paths").flatMap(([, a]) => a.paths);
@@ -2504,4 +2506,59 @@ test("Apply that runs again is still judged by what its first try changed outsid
   const { second } = await applyTwice({ inputPath: "src/billing", files: ["src/other/x.py"] });
   assert.equal(second.ok, false);
   assert.match(second.output, /Apply changed src\/other\/x\.py, which is outside the input path/);
+});
+
+const ORDER_GOAL = "Goal: Tidy\nConstraints:\n- Keep names\nSuggested order:\n1. Split a.py";
+test("the refactor planner is told the mark of the owner's plan; a run with its own task hears neither the mark nor the old steps", async () => {
+  const planner = stage({ id: "p1", name: "Refactor Plan", kind: "skill", command: null, skillId: "skills/refactor-planner" });
+  const said = async (goal, over = {}) => {
+    const { core, calls } = fakeCore({ reply: "Planned: R1", resultSubtype: "success", changedPaths: [], createdPaths: [] });
+    await createStageDeps(ctxOf({ core, fs: planFs("src/mod.py"), ...over }).ctx, { ...loopOf([planner]), defaultKey: "refactor", goal }).runStage(planner, []);
+    return calls.at(-1)[1].body.message;
+  };
+  assert.match(await said(ORDER_GOAL), /The mark of the owner's plan is `- Plan: \w{8}`/);
+  const own = await said(ORDER_GOAL, { runCommand: "Rename one thing" });
+  assert.doesNotMatch(own, /Split a\.py|The mark of/);
+  assert.match(own, /Keep names[\s\S]*Rename one thing/);
+  assert.doesNotMatch(await said("Tidy it"), /The mark of/);
+});
+
+test("the log says when Apply works on a batch that is not of the plan in the goal", async () => {
+  const { loop, apply } = moveRun();
+  const said = async (goal, body = "") => {
+    const { core } = fakeCore({ reply: "Applied: R1", resultSubtype: "success", changedPaths: ["src/mod.py"], createdPaths: [] });
+    const { ctx, log } = ctxOf({ core, fs: planFs(`src/mod.py${body}`) });
+    await createStageDeps(ctx, { ...loop, goal }).runStage(apply, []);
+    return log.filter((l) => /not a step of the plan/.test(l)).length;
+  };
+  assert.equal(await said(ORDER_GOAL), 1);
+  assert.equal(await said(ORDER_GOAL, `\n${orderMark(ORDER_GOAL)}`), 0);
+  assert.equal(await said("Tidy it"), 0);
+});
+
+test("Conform may touch the files of the batch Apply just did, also when an older done batch stands below it", async () => {
+  const { loop, apply } = moveRun();
+  const conform = stage({ id: "c1", name: "Refactor conform", kind: "skill", command: null, skillId: "skills/refactor-conform" });
+  let plan = "# Plan\n\n### R9 New (status: todo)\n- Files: `new.py`, `tests/test_golden.py`\n\n### R1 Old (status: done)\n- Files: `src/old.py`\n";
+  const fs = { ...planFs("x"), async read() { return { status: "ok", text: plan }; } };
+  const core = { async request() { plan = plan.replace("(status: todo)", "(status: done)"); return { reply: "Applied: R9\nConformed: R9 — 1 fixes", resultSubtype: "success", changedPaths: ["tests/test_golden.py", "src/mod.py"], createdPaths: [] }; } };
+  const { host, calls } = fakeHost({ loop_worktree_diff: { text: importDiff("tests/test_golden.py"), truncated: false, files: ["tests/test_golden.py", "src/mod.py"] } });
+  const deps = createStageDeps(ctxOf({ host, core, fs }).ctx, loop);
+  const first = await deps.runStage(apply, []);
+  assert.equal(first.ok, true, first.output);
+  const r = await deps.runStage(conform, []);
+  assert.equal(r.ok, true, r.output);
+  assert.equal(calls.some(([c]) => c === "loop_revert_paths"), false, "its import update in a test is part of the batch");
+});
+
+test("the step review of a one-file or one-batch step is told not to ask for the rest of the goal", async () => {
+  const said = async (step) => {
+    const loop = { ...reviewLoop(), defaultKey: "test" };
+    const { core, calls } = fakeCore({ reply: "ok", resultSubtype: "success", changedPaths: [".factory/reviews/s1.md"], createdPaths: [] });
+    const { host } = fakeHost({ loop_worktree_diff: { text: "+x", truncated: false } });
+    await createStageDeps(ctxOf({ host, core, fs: fakeFs({ [verdictPath]: "Verdict: approve\n" }).fs }).ctx, loop).reviewStep(step, { tree: "t" }, 1);
+    return calls.at(-1)[1].body.message;
+  };
+  for (const skillId of ["skills/test-gap-writer", "skills/refactor-apply", "skills/refactor-conform"]) assert.match(await said({ ...buildStep, skillId }), /does one part of the goal/, skillId);
+  assert.doesNotMatch(await said(buildStep), /does one part of the goal/);
 });

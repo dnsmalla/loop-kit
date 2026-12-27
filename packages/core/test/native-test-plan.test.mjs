@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mergeTestPlan, writeTestPlan, testSuiteExists } from "../src/test-plan.ts";
+import { mergeTestPlan, orderMark, planMark, testSuiteExists, withoutOrder, writeTestPlan } from "../src/test-plan.ts";
 import { runTestSteps, TEST_RECIPE } from "../src/test-steps.ts";
 import { nextTodo, splitPhases } from "../src/step-driver.ts";
 import { decodeConfig } from "../src/model.ts";
@@ -109,6 +109,36 @@ test("a file the goal names is listed also when 40 older steps are waiting, and 
   const next = mergeTestPlan(first, map(files), structure, null, true, 500, "Where:\n- a/f099.py").plan;
   assert.equal(heads(next)[0], "T41 a/f099.py todo");
   assert.equal(heads(next).length, 41);
+});
+
+test("a step carries its own cases of the plan, whatever way the goal writes the path, and a file left out gets none", () => {
+  const files = [entry("svc/a.py"), entry("svc/b.py"), entry("svc/c.py")];
+  const goal = (when) => `Goal: Safe\nWhere:\n- ./svc/a.py\n- svc/b.py\nNot tested:\n- svc/c.py: only prints\nTest cases:\n1. ./svc/a.py (high risk): money\n1.1 Normal: ${when} -> 3\n1.2 Failure: no rate -> an error\n2. svc/b.py (low risk)\n2.1 Limit: 0 -> 0`;
+  const plan = (g) => mergeTestPlan(null, map(files), structure, null, true, 500, g).plan;
+  const text = plan(goal("one order"));
+  assert.match(text, /### T1 svc\/a\.py [^#]*- Cases:\n  - 1\.1 Normal: one order -> 3\n  - 1\.2 Failure: no rate -> an error\n\n### T2 svc\/b\.py [^#]*- Cases:\n  - 2\.1 Limit: 0 -> 0\n/);
+  assert.doesNotMatch(text, /svc\/c\.py/);
+  assert.notEqual(planMark(goal("one order"), "svc/a.py"), planMark(goal("two orders"), "svc/a.py"), "a changed case is another plan");
+  assert.doesNotMatch(plan("Where:\n- svc/a.py"), /Cases/);
+  assert.equal(mergeTestPlan(text, map(files), structure, null, false, 500, goal("one order")).plan, text, "the list survives a merge as it is");
+});
+
+test("a new test goes where the runner looks: tests/unit when there is one, .test.js for jest, and never one file for two sources", () => {
+  const root = (over) => ({ ...structure, roots: [{ ...structure.roots[0], ...over }] });
+  const at = (s, ...paths) => [...mergeTestPlan(null, map(paths.map((p) => entry(p))), s).plan.matchAll(/- Test file: (.*)/g)].map((m) => m[1]);
+  assert.deepEqual(at(root({ packageDir: "", testDir: "tests", unitDir: "tests/unit", runner: "pytest" }), "src/a.py"), ["tests/unit/test_a.py"]);
+  assert.deepEqual(at(root({ packageDir: "", testDir: "tests", runner: "jest" }), "src/a.js", "src/b.mjs", "src/c.ts"), ["tests/a.test.js", "tests/b.test.mjs", "tests/c.test.ts"]);
+  assert.deepEqual(at(root({ packageDir: "", testDir: "tests", runner: "pytest" }), "src/a/util.py", "src/b/util.py"), ["tests/test_util.py", "tests/test_util_gap.py"]);
+});
+
+test("the mark of a refactoring plan follows its steps only, and a run with a task of its own does not hear them", () => {
+  const goal = "Goal: Tidy\nDecisions:\n- Keep names\nSuggested order:\n1. Split a.py\n2. Move b.py\nNotes:\n- x";
+  assert.match(orderMark(goal), /^- Plan: \w{8}$/);
+  assert.equal(orderMark(goal), orderMark(goal.replace("Tidy", "Other")));
+  assert.notEqual(orderMark(goal), orderMark(goal.replace("b.py", "c.py")));
+  assert.equal(orderMark("Tidy it"), null);
+  assert.equal(orderMark(null), null);
+  assert.equal(withoutOrder(goal), "Goal: Tidy\nDecisions:\n- Keep names\nNotes:\n- x");
 });
 
 test("writeTestPlan reads the previous plan and writes both files", async () => {

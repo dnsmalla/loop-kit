@@ -2,6 +2,7 @@
 // reads the plan and checks paths, and no model is involved. A reply that breaks the contract fails the stage, so the
 // repair agent sees both the message and the reply.
 import { pathInside } from "./input-path.ts";
+import { isTestFileName, isTestPath } from "./protected.ts";
 
 export interface SkillResultInput {
   skillId: string;
@@ -14,6 +15,8 @@ export interface SkillResultInput {
   exists(path: string): Promise<boolean>;
   /** false for an edited prompt: only the empty-reply rule applies. Defaults to true. */
   structured?: boolean;
+  /** The test writer made a test file in an earlier round of this step. */
+  wroteTestBefore?: boolean;
   /** The Loop's folder ("" = the whole repository): the scope rules below apply only when it is set. */
   inputPath?: string;
   /** Changed or created code paths outside the input path, and whether each is only an import update. */
@@ -58,6 +61,11 @@ async function checkPlanner(input: SkillResultInput): Promise<string | null> {
   return bad === undefined ? null : `the plan heading "${cut80(bad)}" has no valid status`;
 }
 
+/** Languages whose tests are told by their folder, not by their name. */
+const OTHER_TEST = /\.(rs|rb|java|kt|php|cs|[cm]?[jt]sx?)$/;
+// `Covered: T3 src/a.py — x`: a step of the Test loop's plan, which always means a new test file.
+const COVERED_STEP = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_`]*Covered:[*_`]*\s*T\d+\s+/;
+
 async function checkTestWriter(input: SkillResultInput): Promise<string | null> {
   const covered = lines(input.reply).flatMap((l) => {
     const m = PLACEHOLDER.test(l) ? null : COVERED.exec(l);
@@ -71,6 +79,9 @@ async function checkTestWriter(input: SkillResultInput): Promise<string | null> 
     if (path === "none") continue;
     if (!(await input.exists(path))) return `Covered names ${path} but that file does not exist`;
   }
+  // The agent's word alone made a step "done". In a fix round it may only have edited the test it wrote before.
+  if (covered.some((path) => path !== "none") && lines(input.reply).some((l) => COVERED_STEP.test(l) && !COVERED_NONE.test(l))
+    && !input.wroteTestBefore && ![...input.changedPaths, ...input.createdPaths].some((p) => isTestFileName(p) || (isTestPath(p) && OTHER_TEST.test(p)))) return "Covered names a step of the plan, but no test file was written";
   return null;
 }
 
@@ -115,12 +126,12 @@ export function planFiles(value: string): string[] {
 /** Common files with no extension that a plan may list. */
 const EXTENSIONLESS = /^(Makefile|GNUmakefile|Dockerfile|Containerfile|Procfile|Gemfile|Rakefile|Podfile|Brewfile|Justfile|Vagrantfile|LICENSE|CODEOWNERS)$/;
 
-/** Every `- Files:` entry of every batch must be inside the input path. */
+/** Every `- Files:` entry of every waiting batch must be inside the input path. One that ended may be from before the path was set. */
 function checkPlannerScope(plan: string, scope: string): string | null {
   let batch = "";
   for (const l of lines(plan)) {
     const head = /^###\s+(R\d+)\b/.exec(l);
-    if (head) { batch = head[1]; continue; }
+    if (head) { batch = /\(status:\s*(done|skipped|blocked)\)\s*$/.test(l) ? "" : head[1]; continue; }
     const m = /^\s*-\s*Files:\s*(.*)$/.exec(l);
     if (!m || batch === "") continue;
     for (const file of planFiles(m[1])) {

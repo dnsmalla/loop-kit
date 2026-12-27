@@ -14,7 +14,7 @@ import { agentRunSucceeded } from "./agent-run.ts";
 import { guardedAgentCall, type AgentWrites, type GuardedCallOutcome } from "./agent-call.ts";
 import { checksOnlyLlmDoc, evaluateArtifact } from "./artifact.ts";
 import { ROADMAP_CONTRACT, checkRoadmap } from "./refactor-areas.ts";
-import { TEST_PLAN_PATH, mergeTestPlan, writeTestPlan } from "./test-plan.ts";
+import { TEST_PLAN_PATH, mergeTestPlan, orderMark, withoutOrder, writeTestPlan } from "./test-plan.ts";
 import { runCodeGraph, type GraphDoc } from "./codegraph.ts";
 import { FACTORY_REPAIR_HINT, FACTORY_REVIEW_SKILL, FINDINGS_FILE, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, batchDiffSection, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, readsCollectedPlans, readsProjectDocs, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf, writeScopeFor } from "./factory.ts";
 import { changesCode, headAndTail, type FindingsEntry, type LoopbackContext } from "./loopback.ts";
@@ -150,23 +150,26 @@ async function fileExists(ctx: StageExecContext, rel: string): Promise<boolean> 
   }
 }
 
+/** The lines under the heading of batch `id` in the plan. */
+function batchBody(plan: string, id: string): string[] {
+  const lines = plan.split("\n");
+  const at = lines.findIndex((l) => l.startsWith("### ") && l.slice(4).split(/\s/)[0] === id);
+  if (at === -1) return [];
+  const end = lines.findIndex((l, i) => i > at && l.startsWith("### "));
+  return lines.slice(at + 1, end === -1 ? undefined : end);
+}
+
 /**
  * The `- Files:` entries of the batch a stage works on. Refactor Apply works on the first `(status: todo)` batch; Conform
- * runs after Apply marked that batch done, so it works on the last `(status: done)` one (batches are applied in plan order,
- * so a later todo batch is never Conform's). A missing or unreadable plan names none.
+ * runs after Apply marked that batch done, so it works on `applied`, or on the last `(status: done)` one when that is not
+ * known (the owner's plan may put a new batch above older done ones). A missing or unreadable plan names none.
  */
-async function batchFileList(ctx: StageExecContext, which: "todo" | "done"): Promise<string[]> {
+async function batchFileList(ctx: StageExecContext, which: "todo" | "done", applied?: string): Promise<string[]> {
   const text = await readPlanText(ctx);
   if (text === null) return [];
-  const lines = text.split("\n");
-  const heads = lines.flatMap((l, i) => (/^### R\d+\b/.test(l) ? [i] : []));
-  const at = which === "todo"
-    ? heads.find((i) => /\(status:\s*todo\)/.test(lines[i]))
-    : heads.filter((i) => /\(status:\s*done\)/.test(lines[i])).pop();
-  if (at === undefined) return [];
-  let end = at + 1;
-  while (end < lines.length && !lines[end].startsWith("### ")) end++;
-  return lines.slice(at + 1, end).flatMap((l) => {
+  const heads = [...text.matchAll(/^### (R\d+)\b.*\(status:\s*(todo|done)\)/gm)].filter((m) => m[2] === which);
+  const id = which === "todo" ? heads[0]?.[1] : applied ?? heads.pop()?.[1];
+  return id === undefined ? [] : batchBody(text, id).flatMap((l) => {
     const m = /^\s*-\s*Files:\s*(.*)$/.exec(l);
     return m ? planFiles(m[1]) : [];
   });
@@ -306,7 +309,8 @@ function factoryReportPath(s: LoopStage): string | null {
 }
 
 
-const DEFECT_MARK = /xfail\s*\([^)]*?reason\s*=\s*(["'])defect:\s*(.*?)\1/g;
+/** The reason of an expected failure, as testFixRoundNote asks for it, in any language. */
+const DEFECT_MARK = /(["'`])defect:\s*(.*?)\1/g;
 
 /** The defects a test writer pinned as strict expected failures, one log line each, so they reach the run record. */
 async function logPinnedDefects(ctx: StageExecContext, writes: readonly string[]): Promise<void> {
@@ -326,7 +330,7 @@ export function testFixRoundNote(files: readonly string[]): string {
   return [
     "This is a fix round for the tests you wrote in the previous round, which failed their checks or review (findings below). Do not start another plan entry and do not change any plan marks.",
     files.length ? `Fix the failing tests in the test files you created: ${files.join(", ")}. Change no other file.` : "Fix the failing tests in the test files you created. Change no other file.",
-    'Where a test fails because the code under test is itself broken (not the test), keep the test and mark it as an expected failure naming the defect — for pytest `@pytest.mark.xfail(strict=True, reason="defect: <what is broken>")` — instead of deleting or weakening it. Never edit the source.',
+    'Where a test fails because the code under test is itself broken (not the test), keep the test and mark it as an expected failure naming the defect — for pytest `@pytest.mark.xfail(strict=True, reason="defect: <what is broken>")`, for node:test the option `{ todo: "defect: <what is broken>" }`, for Swift `XCTExpectFailure("defect: <what is broken>")`, for Go `t.Skip("defect: <what is broken>")`, for another runner its own form with the same words — instead of deleting or weakening it. Never edit the source.',
   ].join("\n");
 }
 
@@ -364,7 +368,10 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   if (lessons) parts.push(lessons);
   // The plan already marks the batch done, so "the first todo batch" would be the next one, with this one never tested alone.
   if (redoBatch) parts.push(`Batch ${redoBatch} was applied, its step failed and was repaired, and the plan already marks it done. For this run it is the batch to work on, not the first todo batch: check its files, finish only what is missing, start no other batch, and end with \`Applied: ${redoBatch}\`.`);
-  if (target.goal) parts.push(`Loop goal: ${target.goal}`);
+  // A task for this run comes before the saved plan's steps, which the planner is told to do first.
+  if (target.goal) parts.push(`Loop goal: ${ctx.runCommand ? withoutOrder(target.goal) : target.goal}`);
+  const mark = s.skillId === "skills/refactor-planner" && !ctx.runCommand ? orderMark(target.goal) : null;
+  if (mark) parts.push(`The mark of the owner's plan is \`${mark}\`. Write that line under the heading of every batch that does a step of its \`Suggested order:\` list, also under an older batch you move up for it. A \`skipped\` or \`blocked\` batch without this line is from an earlier plan: it does not count as this plan's step.`);
   if (target.acceptanceCriteria) parts.push(`Acceptance criteria: ${target.acceptanceCriteria}`);
   parts.push(...runCommandLines(ctx.runCommand));
   // API 181: a Factory step that writes code or tests may run the loop's own checks itself while it works.
@@ -429,7 +436,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   // A loopback round fixes the batch that already ran: Apply marked it done, so re-reading "the first todo batch" would
   // name the NEXT batch's files. The scope of the round that first ran is kept instead.
   const remembered = loopback || redoBatch ? halt.plannedByStage?.get(s.id) : undefined;
-  const plannedFiles = remembered ?? (moves ? await batchFileList(ctx, s.skillId === "skills/refactor-apply" ? "todo" : "done") : []);
+  const plannedFiles = remembered ?? (moves ? await batchFileList(ctx, s.skillId === "skills/refactor-apply" ? "todo" : "done", halt.applyBatch) : []);
   if (moves && remembered === undefined) (halt.plannedByStage ??= new Map()).set(s.id, plannedFiles);
   // These steps also read the project's llm-doc/ (a split layout keeps it outside the run root). A plan step works without
   // it, so it asks only where the core will accept that root (loop-roots.mjs wants system/project.json). A step with no
@@ -531,6 +538,7 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
     changedPaths: redoBatch ? written : g.result.changedPaths ?? [],
     createdPaths: g.result.createdPaths ?? [],
     structured: followsRegistry(s),
+    wroteTestBefore: loopback !== undefined && own.size > 0,
     readPlan: () => readPlanText(ctx),
     exists: (rel) => fileExists(ctx, rel),
     inputPath,
@@ -849,7 +857,11 @@ export async function runOneStage(ctx: StageExecContext, s: LoopStage, target: L
     if (s.skillId === "skills/refactor-apply" && !prior.some((o) => o.stage.id === s.id)) {
       halt.applyTree = await treeNow(ctx);
       halt.conformFailure = undefined;
-      halt.applyBatch = /^### (R\d+)\b.*\(status:\s*todo\)/m.exec(await readPlanText(ctx) ?? "")?.[1];
+      const plan = await readPlanText(ctx) ?? "";
+      halt.applyBatch = /^### (R\d+)\b.*\(status:\s*todo\)/m.exec(plan)?.[1];
+      const mark = ctx.runCommand ? null : orderMark(target.goal);
+      // Else a run that only does older batches would read as work on the owner's plan.
+      if (mark && halt.applyBatch && !batchBody(plan, halt.applyBatch).some((l) => l.trim() === mark)) ctx.log(`batch ${halt.applyBatch} is not a step of the plan in the goal: every step of that plan has a batch that ended, or the planner did not mark it`);
     } else if (s.skillId === "skills/refactor-apply" && !loopback && halt.applyBatch !== undefined && appliedStatus(`Applied: ${halt.applyBatch}`, await readPlanText(ctx) ?? "") === "done") {
       return runSkill(ctx, s, target, halt, loopback, halt.applyBatch);
     }
