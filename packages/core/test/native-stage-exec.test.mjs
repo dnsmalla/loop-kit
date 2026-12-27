@@ -2562,3 +2562,43 @@ test("the step review of a one-file or one-batch step is told not to ask for the
   for (const skillId of ["skills/test-gap-writer", "skills/refactor-apply", "skills/refactor-conform"]) assert.match(await said({ ...buildStep, skillId }), /does one part of the goal/, skillId);
   assert.doesNotMatch(await said(buildStep), /does one part of the goal/);
 });
+
+test("the Test stage runs each new test file of the step on its own: a failure goes back to the writer, what cannot run is only named", async () => {
+  const writer = stage({ id: "w1", name: "Test Write", kind: "skill", command: null, skillId: "skills/test-gap-writer", process: "test.write" });
+  const suite = stage({ id: "t1", name: "Test", kind: "shellCommand", command: "make test", process: "shell.test" });
+  const at = (p) => `system/loop-worktrees/r1/${p}`;
+  const files = { [at("tests/test_a.py")]: "def test_a(): ...", [at("tests/a.test.mjs")]: 'import { test } from "node:test";', [at("tests/b.test.js")]: "describe('jest', () => {});" };
+  const run = async (answer, over = {}) => {
+    const { host, calls } = fakeHost({ loop_run_stage: (a) => (a.testFile ? answer(a.testFile) : over.suite ?? { exitCode: 0, stdout: "suite", stderr: "" }) });
+    const made = ["tests/test_a.py", "tests/a.test.mjs", "tests/b.test.js"];
+    const { core } = fakeCore({ reply: "Covered: none — x", resultSubtype: "success", changedPaths: made, createdPaths: made });
+    const { ctx, log } = ctxOf({ host, core, fs: fakeFs(files).fs, ...over.ctx });
+    const deps = createStageDeps(ctx, { ...loopOf([writer, suite]), defaultKey: over.key ?? "test" });
+    await deps.runStage(writer, []);
+    const r = await deps.runStage(suite, []);
+    return { r, log, ran: calls.filter(([c, a]) => c === "loop_run_stage" && a.testFile).map(([, a]) => a) };
+  };
+  const ok = { exitCode: 0, stdout: "1 passed", stderr: "" };
+  const good = await run(() => ok);
+  assert.equal(good.r.ok, true);
+  assert.deepEqual(good.ran[0], { stageId: "t1", loopId: "L1", approvalToken: "tok", timeoutSecs: suite.timeoutSeconds, testFile: "tests/test_a.py", runId: "r1" });
+  assert.deepEqual(good.ran.map((a) => a.testFile), ["tests/test_a.py", "tests/a.test.mjs"]);
+  assert.match(good.r.output, /^suite\nNew test file tests\/test_a\.py: passed on its own\./);
+  assert.equal(good.r.note, "not run on its own: tests/b.test.js", "a Jest file has no fixed form");
+
+  const bad = await run((f) => (f.endsWith(".py") ? { exitCode: 1, stdout: "assert 1 == 2", stderr: "" } : ok));
+  assert.equal(bad.r.ok, false);
+  assert.match(bad.r.output, /tests\/test_a\.py, run on its own, failed:\nassert 1 == 2/);
+  assert.match((await run(() => ({ exitCode: null, stdout: "", stderr: "", timedOut: true }))).r.output, /did not end in time/);
+
+  const missing = await run((f) => (f.endsWith(".py") ? { exitCode: 1, stdout: "", stderr: "/usr/bin/python3: No module named pytest\n" } : { exitCode: 127, stdout: "", stderr: "sh: node: not found" }));
+  assert.equal(missing.r.ok, true);
+  assert.match(missing.r.note, /test_a\.py \(No module named pytest\), tests\/a\.test\.mjs \(the tool that runs it was not found\)/);
+  const old = await run(() => { throw new Error("unknown variant `testFile`"); });
+  assert.equal(old.r.ok, true);
+  assert.match(old.r.note, /unknown variant/);
+
+  assert.deepEqual((await run(() => ok, { suite: { exitCode: 1, stdout: "red", stderr: "" } })).ran, [], "a red suite is told first");
+  assert.equal((await run(() => ({ ...ok, exitCode: null, cancelled: true }))).r.cancelled, true);
+  assert.deepEqual((await run(() => ok, { ctx: { runId: null, runRoot: "/p" } })).ran, [], "never in the project folder itself");
+});

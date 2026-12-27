@@ -247,6 +247,46 @@ async function runShell(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   return { ok: !r.timedOut && !r.cancelled && r.exitCode === 0, exitCode: r.exitCode, timedOut: r.timedOut, ...(r.timedOut ? { timeoutSecs } : {}), cancelled: r.cancelled, output: r.cancelled ? "Stage cancelled." : [r.stdout, r.stderr, ...(r.timedOut ? [`Timed out after ${timeoutSecs} s.`] : [])].filter(Boolean).join("\n") };
 }
 
+/** Why a test file's run says nothing about the test: the tool or a package it needs is not there. */
+const CANNOT_RUN = /No module named [^\n]+|Cannot find (?:module|package) [^\n]+|Unknown file extension [^\n]+/;
+
+/**
+ * Runs each test file the writer made in this step on its own: the loop's test command may not look where it lies, and
+ * the step would then be "done" with a test nobody ran. A failure fails the stage, so the writer gets its fix round.
+ * What cannot be run is named in the note and never fails the step.
+ */
+async function runNewTests(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, halt: HaltState, suite: StageRunResult): Promise<StageRunResult> {
+  const files = target.config.stages.filter((w) => procOf(w) === "test.write").flatMap((w) => [...(halt.createdTestsByStage?.get(w.id) ?? [])]);
+  const lines: string[] = [], left: string[] = [];
+  for (const file of files) {
+    const text = await readRunFile(ctx, file);
+    if (text === null) continue; // removed again in a fix round
+    if (ctx.runId === null || !(file.endsWith(".py") || /["']node:test["']/.test(text))) { left.push(file); continue; }
+    const approvalToken = await ctx.approvalToken(s);
+    if (ctx.isCancelled()) { ctx.markCancelled(); return { ok: false, timedOut: false, cancelled: true, output: "Stage cancelled." }; }
+    let r: ShellRun;
+    try {
+      r = await ctx.host<ShellRun>("loop_run_stage", { stageId: s.id, loopId: target.id, approvalToken, timeoutSecs: s.timeoutSeconds, testFile: file, ...stageHostArgs(ctx.runId) });
+    } catch (e) {
+      if (isLostConnection(e)) return stopForLostLink(ctx);
+      left.push(`${file} (${e instanceof Error ? e.message : String(e)})`);
+      continue;
+    }
+    if (r.cancelled) { ctx.markCancelled(); return { ok: false, cancelled: true, output: "Stage cancelled." }; }
+    const said = [r.stdout, r.stderr].filter(Boolean).join("\n");
+    if (!r.timedOut && r.exitCode === 0) { lines.push(`New test file ${file}: passed on its own.`); continue; }
+    const cannot = CANNOT_RUN.exec(said)?.[0] ?? (r.exitCode === 127 || r.exitCode === 126 ? "the tool that runs it was not found" : null);
+    if (!r.timedOut && cannot) { left.push(`${file} (${cannot.trim()})`); continue; }
+    ctx.log(`new test file ${file}: failed on its own`);
+    return { ...suite, ok: false, exitCode: r.exitCode, timedOut: r.timedOut, output: [`The test command passed, but the new test file ${file}, run on its own, ${r.timedOut ? "did not end in time" : "failed"}:`, said].join("\n") };
+  }
+  for (const line of lines) ctx.log(line);
+  if (left.length === 0) return lines.length ? { ...suite, output: [suite.output, ...lines].filter(Boolean).join("\n") } : suite;
+  const note = `not run on its own: ${left.join(", ")}`;
+  ctx.log(`new test files ${note}; the loop's test command may not run them either`);
+  return { ...suite, output: [suite.output, ...lines, `New test files ${note}.`].filter(Boolean).join("\n"), note };
+}
+
 async function runRegressionStage(ctx: StageExecContext, s: LoopStage, prefix: string): Promise<StageRunResult> {
   const approvalToken = await ctx.approvalToken(s);
   if (ctx.isCancelled()) { ctx.markCancelled(); return { ok: false, output: "", cancelled: true }; }
@@ -850,7 +890,10 @@ async function runArtifact(ctx: StageExecContext, s: LoopStage, target: LoopDefi
 /** Runs one stage once, without the run log wrapper (the screen's "Run stage" button uses it directly). */
 export async function runOneStage(ctx: StageExecContext, s: LoopStage, target: LoopDefinition, prior: Prior, halt: HaltState, loopback?: LoopbackContext): Promise<StageRunResult> {
   const prefix = repoPrefixFor(ctx.projectRoot, ctx.runRoot);
-  if (s.kind === "shellCommand") return runShell(ctx, s, target);
+  if (s.kind === "shellCommand") {
+    const r = await runShell(ctx, s, target);
+    return r.ok && !isFactoryLoop(target) && procOf(s) === "shell.test" ? runNewTests(ctx, s, target, halt, r) : r;
+  }
   if (s.kind === "regressionSweep") return runRegressionStage(ctx, s, prefix);
   if (s.kind === "skill") {
     // Apply again after its repair or in a loopback round is still the same batch: its diff starts where the first try did.
