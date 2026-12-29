@@ -1,7 +1,7 @@
 // The skills a run's steps need, checked before it starts: a step whose skill is not in the user's library cannot run,
 // and finding that out at the last step wastes the whole run.
 import type { LoopStage } from "./model.ts";
-import type { CoreFetch } from "./stage-exec.ts";
+import type { CoreFetch } from "./stage-context.ts";
 
 const FIX = "Open Library → Central Skills and update it, or turn the skill on, then run again.";
 const skillName = (id: string): string => id.replace(/^skills\//, "");

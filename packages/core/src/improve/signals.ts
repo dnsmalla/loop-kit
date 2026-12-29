@@ -3,7 +3,7 @@
 // is simply skipped (Review Focus 4).
 import type { LoopDefinition, LoopStage } from "../model.ts";
 import type { LoopRunIndexEntry } from "../history.ts";
-import type { CoreFetch } from "../stage-exec.ts";
+import type { CoreFetch } from "../stage-context.ts";
 import { isRecord } from "../kit/decode.ts";
 import { NO_CHANGE_STATUS } from "../no-change.ts";
 

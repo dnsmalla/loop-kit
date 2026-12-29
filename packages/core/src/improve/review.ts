@@ -3,7 +3,7 @@
 // The model's reply is untrusted input; signal content is fenced as data in the message.
 import type { LoopDefinition } from "../model.ts";
 import { fenceAsData } from "../factory.ts";
-import type { AgentRunReply, CoreFetch } from "../stage-exec.ts";
+import type { AgentRunReply, CoreFetch } from "../stage-context.ts";
 import { shareableScope, validateChange, resolveStage, type ImprovementChange } from "./change.ts";
 import { isRecord } from "../kit/decode.ts";
 

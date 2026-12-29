@@ -15,7 +15,8 @@ import { revertPlan } from "./protected.ts";
 import { decideStepVerdict, parseStepVerdict, STEP_REVIEW_SKILL, STEP_REVIEWS_FILE, STEP_VERDICT_SCHEMA, stepReviewPath, structuredStepVerdict } from "./review.ts";
 import { capByBudget, type StepReviewResult, type StepSnapshot } from "./runner.ts";
 import { changedPathsNow, dirtyBefore, haltOn, stopReason, wroteReport } from "./stage-guard.ts";
-import { agentCompleted, postAgentRun, type AgentRunReply, type HaltState, type StageExecContext } from "./stage-exec.ts";
+import { agentCompleted, postAgentRun } from "./stage-agent.ts";
+import type { AgentRunReply, HaltState, StageExecContext } from "./stage-context.ts";
 import { changedPathArgs, repoPrefixFor } from "./worktree-run.ts";
 
 /** One review pass reads one step's diff and writes a verdict: far shorter than a build stage. */

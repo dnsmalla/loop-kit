@@ -5,7 +5,7 @@ import { COST_LIMIT_STOP, type AgentWrites } from "./agent-call.ts";
 import type { LoopDefinition } from "./model.ts";
 import type { StageRunResult } from "./runner.ts";
 import { checkWrites } from "./protected.ts";
-import type { HaltState, StageExecContext } from "./stage-exec.ts";
+import type { HaltState, StageExecContext } from "./stage-context.ts";
 import { changedPathArgs } from "./worktree-run.ts";
 
 export { AGENT_TRANSPORT_GRACE_MS } from "./agent-call.ts";

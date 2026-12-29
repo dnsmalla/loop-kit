@@ -7,7 +7,7 @@
 import type { LoopDefinition, LoopProjectStore } from "../model.ts";
 import { boundedLesson, decodeLessons, encodeLessons, SELF_IMPROVEMENT_DIR, type LessonEntry } from "../lessons.ts";
 import { saveLoops, loadLoops, type LoopFs } from "../store.ts";
-import type { CoreFetch } from "../stage-exec.ts";
+import type { CoreFetch } from "../stage-context.ts";
 import { LOOP_RUNS_SOURCE } from "../regression-proposals.ts";
 import { applyChange, isPinnedGateStage, type ImprovementChange } from "./change.ts";
 import { appendChangeLines, changeLine, parseChangeLog, type ChangeLine } from "./changes-log.ts";

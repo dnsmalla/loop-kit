@@ -6,7 +6,7 @@ import type { LoopProjectStore } from "../model.ts";
 import { isFactoryLoop } from "../factory.ts";
 import { loadLoops, saveLoops, type LoopFs } from "../store.ts";
 import { appendChangeLines, changeLine, newOutcomeLines, readChangeLog, unrecordedDecisions } from "./changes-log.ts";
-import type { CoreFetch } from "../stage-exec.ts";
+import type { CoreFetch } from "../stage-context.ts";
 import { applyChange, invertChange, type ImprovementChange } from "./change.ts";
 import { plural } from "../kit/format.ts";
 

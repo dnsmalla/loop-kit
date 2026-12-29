@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: `stage-exec.ts` (1300 lines) is split by what a stage does: shell runs, agent calls, repair, lint, run-checks,
+  maps, the refactor batch and the run's notes. Its exports stay where they were.
 - Core: one `ensureDir`, one "not there" test (`isNotFound` in `kit/host-error`), one list of the loop's own files and one
   agent-call grace time, which the Auto Tasks package now reads from the core.
 - Core: how a run ended is kept for at most 200 runs. Runs that no phone command had started were never dropped.

@@ -10,7 +10,7 @@ import { TEST_PLAN_PATH } from "./protected.ts";
 import { runRefactorBatches } from "./refactor-batches.ts";
 import { runNativeLoop, type LoopRunOutcome, type RunnerDeps } from "./runner.ts";
 import { decodeWorktreeDiff } from "./ship-model.ts";
-import type { HostInvoke } from "./stage-exec.ts";
+import type { HostInvoke } from "./stage-context.ts";
 import { runTestSteps } from "./test-steps.ts";
 import { repoPrefixFor, type RunInfo } from "./worktree-run.ts";
 
