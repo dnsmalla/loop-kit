@@ -71,6 +71,33 @@ export async function readRecentRuns(fs: HistoryFs, limit = 20): Promise<LoopRun
 /** The journal is newest-first in the UI and written by appending; keep the last 200 entries like the Mac. */
 export const MAX_RUN_RECORDS = 200;
 
+/** Every reader of a run record stops here: a larger file reads as no record at all. */
+const RECORD_READ_MAX = 4_000_000;
+/** What a new record may take, with room left for the ship result and notes added later. */
+const RECORD_WRITE_MAX = 3_500_000;
+
+/** The start and the end of a step's output: the command's first error is in one, its summary in the other. */
+function shortOutput(v: unknown, keep: number): unknown {
+  if (typeof v !== "string" || v.length <= keep) return v;
+  const half = Math.floor(keep / 2);
+  return `${v.slice(0, half)}\n… ${v.length - 2 * half} characters left out of the run's record …\n${v.slice(-half)}`;
+}
+
+/** The record as text a reader can load. A few noisy test runs can pass its limit, and their outputs are then shortened. */
+function recordText(record: Record<string, unknown>): string {
+  const size = (text: string) => new TextEncoder().encode(text).length;
+  const rows = (v: unknown, edit: (row: Record<string, unknown>) => unknown) => (Array.isArray(v) ? v.map((r: unknown) => (isRecord(r) ? edit(r) : r)) : v);
+  let text = `${JSON.stringify(record, null, 2)}\n`;
+  for (let keep = 200_000; size(text) > RECORD_WRITE_MAX && keep >= 500; keep = Math.floor(keep / 2)) {
+    text = `${JSON.stringify({
+      ...record,
+      stages: rows(record.stages, (s) => (isRecord(s.run) ? { ...s, run: { ...s.run, stdout: shortOutput(s.run.stdout, keep) } } : s)),
+      iterations: rows(record.iterations, (it) => ({ ...it, stages: rows(it.stages, (s) => ({ ...s, output: shortOutput(s.output, keep) })) })),
+    }, null, 2)}\n`;
+  }
+  return text;
+}
+
 /** Appends one run record/index entry under `system/loop-runs/` (month-bucketed, like the Mac journal). */
 export async function appendRunRecord(fs: WriteHistoryFs, entry: LoopRunIndexEntry, record: Record<string, unknown>): Promise<void> {
   const d = new Date(entry.startedAt);
@@ -80,7 +107,7 @@ export async function appendRunRecord(fs: WriteHistoryFs, entry: LoopRunIndexEnt
   await ensureDir(fs, dir);
   // Idempotent and never an overwrite: a retry (possibly from a stored, truncated copy) after the first attempt died
   // past this write finds the record there already, and that one stays.
-  try { await fs.write(`${dir}/${entry.id}.json`, JSON.stringify(record, null, 2) + "\n", { expected_hash: null }); } catch (e) { if (hostErrorCode(e) !== "exists") throw e; }
+  try { await fs.write(`${dir}/${entry.id}.json`, recordText(record), { expected_hash: null }); } catch (e) { if (hostErrorCode(e) !== "exists") throw e; }
   const idx = `system/loop-runs/index-${month}.jsonl`;
   for (let attempt = 1; ; attempt++) {
     let prior = "";
@@ -156,7 +183,7 @@ export function runRecordPath(id: string, startedAt: string): string {
 /** Reads a run record from the month bucket its index entry names. Missing/corrupt records return null. */
 export async function loadRunRecord(fs: Pick<FsApi, "read">, id: string, startedAt: string): Promise<Record<string, unknown> | null> {
   try {
-    const r = await fs.read(runRecordPath(id, startedAt), 4_000_000);
+    const r = await fs.read(runRecordPath(id, startedAt), RECORD_READ_MAX);
     if (r.status !== "ok" || !r.text) return null;
     const v = JSON.parse(r.text) as unknown;
     return isRecord(v) ? v : null;
@@ -244,7 +271,7 @@ async function setRunRecordFields(fs: Pick<FsApi, "read" | "write">, entry: Pick
   let text: string;
   let hash: string;
   try {
-    const r = await fs.read(path, 4_000_000);
+    const r = await fs.read(path, RECORD_READ_MAX);
     if (r.status !== "ok" || r.text === null || r.hash === null) return false;
     text = r.text;
     hash = r.hash;

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Core: a run with several noisy steps keeps a record that can be read. Its outputs could make the file larger than the
+  4 MB every reader stops at, and the run then showed no result, no merge request and no Ship. Long outputs are now
+  shortened in the middle until the record fits.
 - About 300 tests that need only this repository moved here from llm-ide: the Factory and its template, the run manager,
   the model, lint baselines, the issue trail and custom Auto Task runs. loop-kit's own CI now sees a fault in them.
 - A packed version no longer holds compiled files of modules that were removed. A test loads every entry the packages

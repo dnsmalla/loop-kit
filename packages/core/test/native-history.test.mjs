@@ -267,3 +267,24 @@ test("no-change: a held close and a done close round-trip through the run record
   assert.deepEqual(done.issueClosed, { line: "Issue closed with Factory's finding.", at: "2026-11-09T11:00:00.000Z" });
   assert.deepEqual(done.awaitingClose, { finding: "Already fixed." }, "the finding stays for the card");
 });
+
+test("a record with several noisy steps is shortened until every reader can load it", async () => {
+  const fs = journalFs();
+  const noisy = (mark) => `first ${mark}\n${"出力 \"x\"\n".repeat(80_000)}last ${mark}`;
+  const steps = [1, 2, 3, 4];
+  const record = {
+    ...ENTRY, ship: null, worktree: { runId: "w1", branch: "b", baseCommit: "c", repo: "r" },
+    stages: steps.map((n) => ({ stageName: `T${n}`, run: { exitCode: 0, stdout: noisy(n), stderr: "" } })),
+    iterations: [{ index: 1, stages: steps.map((n) => ({ stageName: `T${n}`, passed: true, output: noisy(n) })), repair: null }],
+  };
+  await h.appendRunRecord(fs, ENTRY, record);
+  const read = (path, max) => fs.read(path).then((r) => (new TextEncoder().encode(r.text).length > max ? { status: "too_large", text: null } : r));
+  const back = await h.loadRunRecord({ read }, ENTRY.id, ENTRY.startedAt);
+  assert.equal(back?.worktree.runId, "w1");
+  for (const out of [back.stages[3].run.stdout, back.iterations[0].stages[3].output]) {
+    assert.match(out, /^first 4\n/);
+    assert.match(out, /characters left out of the run's record/);
+    assert.match(out, /last 4$/);
+  }
+  assert.equal(record.stages[0].run.stdout, noisy(1), "the run's own result is not changed");
+});
