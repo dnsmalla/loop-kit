@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Pre-push gate: every check that CI ran (CI is off, it cost money). Skip once: git push --no-verify
+# shortcut: checks the files on disk, not the pushed commit; use a clean worktree if the two differ.
+set -euo pipefail
+unset $(git rev-parse --local-env-vars)   # tests that run git must not write into this repo
+cd "$(git rev-parse --show-toplevel)"
+if [ ! -t 0 ]; then   # nothing to check when branches are only being deleted
+  refs=0; real=0
+  while read -r _ sha _ _; do refs=1; case "$sha" in *[!0]*) real=1 ;; esac; done
+  [ "$refs" = 1 ] && [ "$real" = 0 ] && exit 0
+fi
+exec </dev/null
+[ -z "$(git status --porcelain)" ] || echo "[pre-push] warning: uncommitted files are part of what is checked"
+step() { echo "[pre-push] $*"; "$@" || { echo "[pre-push] FAILED: $*  -- nothing was pushed"; exit 1; }; }
+[ -d node_modules ] || step npm ci --no-audit --no-fund
+step npm test
+step npm run typecheck
+echo "[pre-push] all checks passed"
