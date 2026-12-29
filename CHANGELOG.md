@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- A packed version no longer holds compiled files of modules that were removed. A test loads every entry the packages
+  publish in plain Node, and checks that the three versions match.
 - Core: `run-manager.ts`, `runner.ts`, `factory.ts` and `factory-template.ts` keep their main job; types, budget, worktree
   preparation, run records, progress, agent text, work items and the template parser are files of their own. Every export
   stays where it was.

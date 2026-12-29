@@ -4,6 +4,11 @@
   "private": false,
   "type": "module",
   "description": "Auto Task schedules, due rules, run planning and read-only policy.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dnsmalla/loop-kit.git",
+    "directory": "packages/autotasks"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -14,7 +19,7 @@
     "test": "node --experimental-strip-types --test test/*.test.*",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "tsc -p tsconfig.build.json",
-    "prepack": "npm run build"
+    "prepack": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
