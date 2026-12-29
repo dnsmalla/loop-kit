@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Core: how a run ended is kept for at most 200 runs. Runs that no phone command had started were never dropped.
 - Core: a project with a `go.mod` or a `Cargo.toml` gets `go test ./...` or `cargo test` as its test command. The test
   map already knew them, but a new loop said that no test command was found.
 - Core: `*.spec.tsx`, `*.test.jsx`, `*.spec.mjs` and the other JavaScript and TypeScript test names count as test files.

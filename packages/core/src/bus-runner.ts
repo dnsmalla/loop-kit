@@ -32,6 +32,8 @@ const PROGRESS_EVERY_MS = 30_000;
 /** A claimed command whose runs never report (a crash between the claim and the run) is finished on this timer. */
 const CLAIM_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 const MAX_PER_POLL = 4;
+/** Most runs belong to no phone command, so nobody collects how they ended: the oldest entries go. */
+const MAX_FINISHED = 200;
 
 let claims = new Map<string, Claim>();
 let finished = new Map<string, Finished>();
@@ -39,6 +41,7 @@ let finished = new Map<string, Finished>();
 /** The run manager's `onRunFinished` hook, so a claim can finish the moment its last run ends. */
 export function noteRunFinished(runId: string, statusCode: string, statusSummary = "", noChange = false): void {
   finished.set(runId, { statusCode, statusSummary, ...(noChange ? { noChange: true } : {}) });
+  if (finished.size > MAX_FINISHED) finished.delete(finished.keys().next().value!);
 }
 
 export function resetBusRunnerForTests(): void {
