@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- About 300 tests that need only this repository moved here from llm-ide: the Factory and its template, the run manager,
+  the model, lint baselines, the issue trail and custom Auto Task runs. loop-kit's own CI now sees a fault in them.
 - A packed version no longer holds compiled files of modules that were removed. A test loads every entry the packages
   publish in plain Node, and checks that the three versions match.
 - Core: `run-manager.ts`, `runner.ts`, `factory.ts` and `factory-template.ts` keep their main job; types, budget, worktree
