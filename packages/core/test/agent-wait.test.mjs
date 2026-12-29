@@ -115,3 +115,12 @@ test("a loop that works in the project itself: a file the user changed during th
   assert.deepEqual(await put([wrote], [[]]), ["package.json"]);
   assert.deepEqual(await put([refusal("BUSY"), wrote], [[], ["package.json"]]), []);
 });
+
+test("in a window in the background, where each tick lasts a second, the wait between two tries is still about 5 s", async (t) => {
+  let now = 1_000_000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (f) => { now += 1000; queueMicrotask(f); return 0; });
+  const { core } = coreOf(refusal("BUSY"), OK);
+  await postAgentRun(ctxOf(core).ctx, BODY, 600_000);
+  assert.equal(now - 1_000_000, 5000);
+});

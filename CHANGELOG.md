@@ -6,6 +6,7 @@
   and asks again every five seconds, for at most half an hour and never past the run's own time budget. It ended the run
   before. Stop ends the wait at once. This holds for steps, repairs and step reviews. After the wait the list of files that
   were already changed is read again, so an edit made meanwhile is never put back.
+- Core: waits count real time, not timer ticks. In a webview in the background a wait of 5 seconds took 40 or more.
 - Core: the wait is a function of its own, `whenTaken` in `agent-call`, for every caller of the core's agent route.
 - Core: the improvement review waits in the same way. `isStopped` ends the wait, `onWait` tells the host why it waits.
 - Auto Tasks: a custom task waits in the same way. It failed before. `onWait` tells the host why it waits.

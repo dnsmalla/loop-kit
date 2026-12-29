@@ -2,9 +2,16 @@
 import type { LoopEngineConfig, LoopStage } from "./model.ts";
 import type { RunnerDeps } from "./runner-types.ts";
 
-/** Waits `ms` in 100 ms ticks, returning early once `isCancelled` is true so Stop is not held up by a pause. */
+/**
+ * Waits `ms` in 100 ms ticks, returning early once `isCancelled` is true so Stop is not held up by a pause. A tick counts
+ * for as long as it took: a webview in the background makes each one last a second, and 5 s became 50 s.
+ */
 export async function waitUnlessCancelled(ms: number, isCancelled?: () => boolean, halted?: () => string | null | undefined): Promise<void> {
-  for (let left = ms; left > 0 && !isCancelled?.() && !halted?.(); left -= 100) await new Promise((r) => setTimeout(r, Math.min(100, left)));
+  for (let left = ms; left > 0 && !isCancelled?.() && !halted?.(); ) {
+    const from = Date.now();
+    await new Promise((r) => setTimeout(r, Math.min(100, left)));
+    left -= Math.max(100, Date.now() - from);
+  }
 }
 
 /** `deps` with every hold timed: `activeMs` is the time since this call without the paused time, which no wall-clock budget counts. */
