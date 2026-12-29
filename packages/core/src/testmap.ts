@@ -6,7 +6,7 @@ import type { FsApi } from "./types/fs.ts";
 import { pathInside } from "./input-path.ts";
 import { isTestFileName, isTestPath } from "./protected.ts";
 import { pytestCommand } from "./environment.ts";
-import { GRAPH_READ_MAX } from "./codegraph.ts";
+import { GRAPH_READ_MAX, RUST_TEST_FILE } from "./codegraph.ts";
 import { plural } from "./kit/format.ts";
 import { ANSI } from "./lint-baseline.ts";
 
@@ -172,6 +172,9 @@ interface TestFile { path: string; tokens: Set<string>; imported: Set<string> }
 /** The tests that reach a source file by its base name. A word in a comment or a variable is not a test of the file. */
 const namesFile = (t: TestFile, path: string, base: string): boolean => base !== "" && (IMPORTS_BY_FILE.test(path) ? t.imported : t.tokens).has(base);
 
+/** Where a Rust file's own tests start: Rust keeps unit tests in the source file, under one of these attributes. */
+const RUST_INLINE_TESTS = /#\[\s*(?:cfg\(\s*(?:all\(\s*)?test\b|(?:\w+::)*test\b)/;
+
 const TEST_MARKER = /(describe|it|test|specify|@Test|def test_|func test[A-Z])/;
 
 export const CODE_FILE = /\.(py|ts|tsx|js|mjs|cjs|swift|kt|go|rs)$/;
@@ -199,8 +202,12 @@ export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure:
   const relOf = (f: string) => (repoPrefix && f.startsWith(`${repoPrefix}/`) ? f.slice(repoPrefix.length + 1) : f);
   // The whole repo, not only the test roots: a package's tests may sit in another folder (desktop/ runs ui/screens/**/tests).
   // Code only: a word in a data file under tests/ (a golden report, a fixture) must not make a function look tested.
-  for (const f of await walkFiles(fs, prefix.replace(/\/$/, "") || ".", (p) => CODE_FILE.test(p) && isTestPath(relOf(p)), report)) {
-    const text = await file(fs, f);
+  for (const f of await walkFiles(fs, prefix.replace(/\/$/, "") || ".", (p) => CODE_FILE.test(p) && (isTestPath(relOf(p)) || p.endsWith(".rs")), report)) {
+    let text = await file(fs, f);
+    if (text !== null && f.endsWith(".rs") && !isTestPath(relOf(f))) {
+      const at = text.search(RUST_INLINE_TESTS);
+      text = at < 0 ? null : text.slice(at);
+    }
     if (text === null || !TEST_MARKER.test(text)) continue;
     tests.push({ path: relOf(f), tokens: tokensOf(text), imported: importedNames(text) });
   }
@@ -231,7 +238,7 @@ export async function buildTestMap(fs: TestMapFs, repoPrefix: string, structure:
       if (entries.length === 0) for (const n of g.nodes ?? []) {
         if (n.kind !== "function" || !n.title) continue;
         const path = n.metadata?.path ?? n.metadata?.source_file;
-        if (!path || isTestPath(path) || !pathInside(scope, path)) continue;
+        if (!path || isTestPath(path) || RUST_TEST_FILE.test(path) || !pathInside(scope, path)) continue;
         const base = path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
         const testedBy = tests.filter((t) => t.tokens.has(n.title!) || namesFile(t, path, base)).map((t) => t.path).sort();
         entries.push({ path, function: n.title, line: n.metadata?.line ?? 1, fanIn: 0, loc: 0, testedBy });

@@ -33,7 +33,7 @@ export function fileLoc(node: GraphNode): number | null {
 }
 
 /** Rust keeps tests beside the source (`x_tests.rs`, `tests.rs`). Not in protected.ts: that list also decides what agents may edit. */
-const RUST_TEST_FILE = /(^|\/|_)tests?\.rs$/;
+export const RUST_TEST_FILE = /(^|\/|_)tests?\.rs$/;
 
 /** A path part or name part is `generated` (`src/generated/x.ts`, `templates.generated.ts`): written by a tool, not split by hand. */
 function isGeneratedPath(path: string): boolean {

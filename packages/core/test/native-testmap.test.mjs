@@ -83,6 +83,16 @@ test("test map uses graph function nodes and test tokens", async () => {
   assert.equal(map.entries[0].function, "add");
 });
 
+test("a Rust function is tested by the tests in its own file, and a Rust test file is no source", async () => {
+  const fn = (title, path) => ({ kind: "function", title, metadata: { path } });
+  const map = await m.buildTestMap(mem({
+    "src/lib.rs": "fn covered() {}\nfn bare() { covered() }\n#[cfg(test)]\nmod tests {\n  #[test]\n  fn t() { covered(); }\n}\n",
+    "src/lib_tests.rs": "fn helper() {}\n",
+    "system/graph/graph.json": JSON.stringify({ nodes: [fn("covered", "src/lib.rs"), fn("bare", "src/lib.rs"), fn("helper", "src/lib_tests.rs")] }),
+  }), "", { generatedAt: "", status: "ok", notes: [], roots: [] }, "system/graph/graph.json", new Date("2026-01-01T00:00:00Z"));
+  assert.deepEqual(map.entries.map((e) => [e.function, e.testedBy]), [["bare", []], ["covered", ["src/lib.rs"]]]);
+});
+
 test("ledger parses XCTest lines and diffs against the previous run", async () => {
   const out = "Test Case '-[MathTests testAdd]' passed (0.01 seconds).\nTest Case '-[MathTests testSub]' failed (0.02 seconds).";
   const parsed = m.parseTestResults(out);

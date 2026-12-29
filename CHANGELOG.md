@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: the test map counts the unit tests a Rust file keeps in itself, and a Rust test file is not a source to test.
+  graph-kit's code graph now holds Rust, so every Rust function would have been listed as untested.
 - Core: a run's record keeps the lines added and removed per file (`diffSummary.stats`), so a report can show before
   and after when the worktree is gone.
 - Core: a Factory run for an issue starts from the provider's newest base branch, not from the local clone, which may be
