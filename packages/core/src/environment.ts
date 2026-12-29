@@ -61,7 +61,6 @@ async function linkedCloneNames(fs: DetectFs): Promise<string[]> {
   }
 }
 
-/** The Mac's ProjectEnvironmentInspector shape, limited to a test command the desktop can prove from a manifest. */
 /**
  * The pytest command for this machine: `-m` runs pytest with the same interpreter that runs the code, so a stale `pytest`
  * launcher on the PATH cannot break it. Windows usually has `python`, not `python3` (the shell there is cmd.exe).
@@ -78,6 +77,7 @@ async function detectInstall(fs: DetectFs, path: (name: string) => string): Prom
   return "npm install --no-audit --no-fund";
 }
 
+/** The Mac's ProjectEnvironmentInspector shape, limited to a test command the desktop can prove from a manifest. */
 export async function detectTestCommand(fs: DetectFs, prefix = ""): Promise<{ command: string | null; reason: string; setup?: string }> {
   const path = (name: string) => (prefix ? `${prefix}/${name}` : name);
   const test = parseManifest(await readOptionalText(fs, path("package.json"), 500_000))?.scripts?.test;
@@ -91,7 +91,9 @@ export async function detectTestCommand(fs: DetectFs, prefix = ""): Promise<{ co
     const makefile = await readOptionalText(fs, path("Makefile"), 500_000);
     if (makefile !== null && /^test\s*:/m.test(makefile)) return { command: "make test", reason: "Makefile has a test target." };
   }
-  return { command: null, reason: "No test command could be detected from package.json, Package.swift, Python config or Makefile." };
+  if (await exists(fs, path("go.mod"))) return { command: "go test ./...", reason: "Go module found." };
+  if (await exists(fs, path("Cargo.toml"))) return { command: "cargo test", reason: "Cargo manifest found." };
+  return { command: null, reason: "No test command could be detected from package.json, Package.swift, Python config, Makefile, go.mod or Cargo.toml." };
 }
 
 

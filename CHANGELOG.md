@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: a project with a `go.mod` or a `Cargo.toml` gets `go test ./...` or `cargo test` as its test command. The test
+  map already knew them, but a new loop said that no test command was found.
 - Core: `*.spec.tsx`, `*.test.jsx`, `*.spec.mjs` and the other JavaScript and TypeScript test names count as test files.
   An agent could change such a test beside its source to make the suite pass, and the test map listed it as a source
   without tests.

@@ -207,7 +207,7 @@ test("detection rethrows a failed read instead of reporting no test command", as
 
 test("a missing file is an absent file, for every manifest the detection reads", async () => {
   const none = { async read() { throw Object.assign(new Error("no such file"), { code: "not_found" }); }, async list() { throw Object.assign(new Error("no such folder"), { code: "not_found" }); } };
-  assert.deepEqual(await e.detectProjectTestCommand(none), { command: null, reason: "No test command could be detected from package.json, Package.swift, Python config or Makefile.", prefix: "" });
+  assert.deepEqual(await e.detectProjectTestCommand(none), { command: null, reason: "No test command could be detected from package.json, Package.swift, Python config, Makefile, go.mod or Cargo.toml.", prefix: "" });
   assert.deepEqual(await e.detectProjectStructureCommand(none), { command: null, prefix: "" });
 });
 
@@ -222,4 +222,11 @@ test("a failed listing of code/ rethrows; a missing code/ is no linked clone", a
   const failingList = { async read() { throw Object.assign(new Error("missing"), { code: "not_found" }); }, async list() { throw denied; } };
   await assert.rejects(e.detectProjectTestCommand(failingList), (err) => err === denied);
   await assert.rejects(e.detectProjectStructureCommand(failingList), (err) => err === denied);
+});
+
+test("a Go module and a Rust crate have a test command; the project's own Makefile target wins", async () => {
+  const has = (...names) => ({ async read(path) { if (names.includes(path)) return { status: "ok", text: "test:\n\ttrue\n" }; throw Object.assign(new Error("missing"), { code: "missing" }); } });
+  assert.equal((await e.detectTestCommand(has("go.mod"))).command, "go test ./...");
+  assert.equal((await e.detectTestCommand(has("Cargo.toml"))).command, "cargo test");
+  assert.equal((await e.detectTestCommand(has("go.mod", "Makefile"))).command, "make test");
 });
