@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: a lesson from another project that does not fit beside the step's own is refused and stays in the inbox. It was
+  cut to fit, and the rest was lost.
 - Core: a run with several noisy steps keeps a record that can be read. Its outputs could make the file larger than the
   4 MB every reader stops at, and the run then showed no result, no merge request and no Ship. Long outputs are now
   shortened in the middle until the record fits.

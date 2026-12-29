@@ -70,6 +70,17 @@ test("adopting a lesson puts it on the matched step (saved in lessons.json) and 
   await assert.rejects(adoptInboxItem({ fs, load, runningLoopIds: new Set([loop.id]) }, item), /Finish or stop the run first/);
 });
 
+test("a lesson that does not fit beside the step's own is refused and stays in the inbox", async () => {
+  const { fs, load, loop, stage } = await setup();
+  const [item] = await readLoopInbox(fs, load.store, [{ name: SRC, projectName: "web-shop" }]);
+  const own = "x".repeat(1990);
+  load.store.loops.find((l) => l.id === loop.id).config.stages.find((s) => s.id === stage.id).promptAddendum = own;
+  const saved = await saveLoops(fs, load.store, load.hash);
+  await assert.rejects(adoptInboxItem({ fs, load: { store: load.store, hash: saved.hash }, runningLoopIds: new Set() }, item), /no room for this lesson/);
+  assert.match(fs.map.get(`${IN}/lessons.json`), /Name the files you read/);
+  assert.ok(fs.map.get("system/self-improvement/lessons.json").includes(own));
+});
+
 test("adopting a change applies it through the strict rules, logs it as imported, and a stale one is refused untouched", async () => {
   const { fs, load, loop } = await setup();
   const items = await readLoopInbox(fs, load.store, [{ name: SRC, projectName: "web-shop" }]);

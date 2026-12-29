@@ -5,9 +5,10 @@
 // (change.ts); nothing from the inbox reaches a prompt or the loop file before that. Both remove the item from the
 // inbox file.
 import type { LoopDefinition, LoopProjectStore } from "../model.ts";
-import { boundedLesson, decodeLessons, encodeLessons, SELF_IMPROVEMENT_DIR, type LessonEntry } from "../lessons.ts";
+import { boundedLesson, decodeLessons, encodeLessons, MAX_LESSON_CHARS, SELF_IMPROVEMENT_DIR, type LessonEntry } from "../lessons.ts";
 import { saveLoops, loadLoops, type LoopFs } from "../store.ts";
 import type { CoreFetch } from "../stage-context.ts";
+import { isNotFound } from "../kit/host-error.ts";
 import { LOOP_RUNS_SOURCE } from "../regression-proposals.ts";
 import { applyChange, isPinnedGateStage, type ImprovementChange } from "./change.ts";
 import { appendChangeLines, changeLine, parseChangeLog, type ChangeLine } from "./changes-log.ts";
@@ -27,14 +28,13 @@ export interface InboxLoopItem {
 }
 
 const dir = (source: string) => `${SELF_IMPROVEMENT_DIR}/inbox/${source}`;
-const codeOf = (e: unknown) => (typeof e === "object" && e !== null ? String((e as { code?: unknown }).code ?? "") : "");
 
 async function readOptional(fs: LoopFs, path: string): Promise<{ text: string; hash: string } | null> {
   try {
     const r = await fs.read(path, 4_000_000);
     return r.status === "ok" && r.text !== null && r.hash !== null ? { text: r.text, hash: r.hash } : null;
   } catch (e) {
-    if (codeOf(e) === "missing" || codeOf(e) === "not_found") return null;
+    if (isNotFound(e)) return null;
     throw e;
   }
 }
@@ -155,7 +155,10 @@ export async function adoptInboxItem(deps: InboxDeps, item: InboxLoopItem): Prom
     if (!stage || text === "") throw new Error("This project has no matching step");
     // Same rule as a change (change.ts): a gate step judges the run, so a lesson could steer its verdict. Refused, not skipped.
     if (isPinnedGateStage(stage)) throw new Error("This project's matching step is a gate step, and a gate step cannot take a lesson");
-    stage.promptAddendum = stage.promptAddendum ? `${stage.promptAddendum.trim()}\n${text}`.slice(0, 2000) : text;
+    const joined = stage.promptAddendum ? `${stage.promptAddendum.trim()}\n${text}` : text;
+    // Cut to fit, the rest of the lesson would be gone: it leaves the inbox below.
+    if (joined.length > MAX_LESSON_CHARS) throw new Error(`There is no room for this lesson: a step holds ${MAX_LESSON_CHARS} characters. Shorten the step's own lesson first`);
+    stage.promptAddendum = joined;
     const saved = await saveLoops(deps.fs, store, load.hash);
     await removeFromInbox(deps.fs, item);
     return { store, hash: saved.hash };
