@@ -1,11 +1,16 @@
 // One agent call of a stage: sent to the core, judged as finished or not, and booked.
-import { hostErrorCode } from "./kit/host-error.ts";
+import { NOT_STARTED_CODES } from "./agent-call.ts";
+import { hostErrorCode, hostErrorMessage } from "./kit/host-error.ts";
 import { agentRunSucceeded } from "./agent-run.ts";
 import { agentRunBody } from "./factory.ts";
+import { waitUnlessCancelled } from "./run-budget.ts";
 import type { StageRunResult } from "./runner.ts";
 import { skillNotFoundText } from "./required-skills.ts";
 import { AGENT_TRANSPORT_GRACE_MS } from "./stage-guard.ts";
 import type { AgentRunReply, StageExecContext } from "./stage-context.ts";
+
+/** What a step's call sends; a repair names its model itself. */
+type AgentBody = ReturnType<typeof agentRunBody> & { model?: string };
 
 /** The cost to book for an agent call, whether it answered or only the core reported what it spent on the failure. */
 export function costOfAgentCall(result: AgentRunReply | null, reported?: { costUsd?: number }): { usage?: { costUsd: number } } {
@@ -13,12 +18,40 @@ export function costOfAgentCall(result: AgentRunReply | null, reported?: { costU
   return typeof cost === "number" && Number.isFinite(cost) ? { usage: { costUsd: cost } } : {};
 }
 
+const RETRY_EVERY_MS = 5_000;
+/** The longest a call waits for its turn. A core that is still busy after this is a problem the user must see. */
+const LONGEST_WAIT_MS = 30 * 60_000;
+
 /**
- * POST /kb/loop/agent-run. A core older than API 160 refuses role "plan" (older than 180, role "review") before any
- * agent starts, so the step is sent again without it and runs on the Loop role's model instead of failing the step.
+ * POST /kb/loop/agent-run. A core with no free place, or in the middle of an update, refuses before any agent starts:
+ * the call then waits and asks again instead of failing the run. `budgetMs` holds the wait and the call together (a run's
+ * wall-clock budget, or a time several calls share); without one the call keeps its whole time after the wait.
  */
-export async function postAgentRun(ctx: StageExecContext, body: ReturnType<typeof agentRunBody>, timeoutMs: number): Promise<AgentRunReply> {
-  const send = (b: ReturnType<typeof agentRunBody>) => ctx.core.request<AgentRunReply>("/kb/loop/agent-run", {
+export async function postAgentRun(ctx: StageExecContext, body: AgentBody, timeoutMs: number, budgetMs?: number): Promise<AgentRunReply> {
+  const started = Date.now();
+  let left = body.timeoutMs, waiting = false;
+  for (;;) {
+    try {
+      return await sendAgentRun(ctx, { ...body, timeoutMs: left }, timeoutMs - (body.timeoutMs - left));
+    } catch (e) {
+      if (!NOT_STARTED_CODES.has(hostErrorCode(e))) throw e;
+      const room = Math.min(LONGEST_WAIT_MS, budgetMs ?? Infinity) - (Date.now() - started);
+      if (room <= RETRY_EVERY_MS || ctx.isCancelled() || ctx.signal?.aborted) throw e;
+      if (!waiting) ctx.log(`waiting to start: ${hostErrorMessage(e) || hostErrorCode(e)}`);
+      waiting = true;
+      await waitUnlessCancelled(RETRY_EVERY_MS, () => ctx.isCancelled() || ctx.signal?.aborted === true);
+      if (ctx.isCancelled() || ctx.signal?.aborted) throw e;
+      if (budgetMs !== undefined) left = Math.min(body.timeoutMs, Math.max(1, budgetMs - (Date.now() - started)));
+    }
+  }
+}
+
+/**
+ * One try. A core older than API 160 refuses role "plan" (older than 180, role "review") before any agent starts, so the
+ * step is sent again without it and runs on the Loop role's model instead of failing the step.
+ */
+async function sendAgentRun(ctx: StageExecContext, body: AgentBody, timeoutMs: number): Promise<AgentRunReply> {
+  const send = (b: AgentBody) => ctx.core.request<AgentRunReply>("/kb/loop/agent-run", {
     method: "POST", body: b, timeoutMs: timeoutMs + AGENT_TRANSPORT_GRACE_MS, signal: ctx.signal,
   });
   try {

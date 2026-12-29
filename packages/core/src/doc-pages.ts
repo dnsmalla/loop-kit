@@ -1,6 +1,6 @@
 // The Doc Writer's pages in small groups, a few agent calls side by side. One session for a whole index re-read all its
 // earlier pages on every turn and stopped at the core's turn limit when the index was long.
-import { COST_LIMIT_STOP } from "./agent-call.ts";
+import { COST_LIMIT_STOP, NOT_STARTED_CODES } from "./agent-call.ts";
 import type { indexRows } from "./artifact.ts";
 import { hostErrorCode } from "./kit/host-error.ts";
 import { agentCompleted } from "./stage-agent.ts";
@@ -69,8 +69,6 @@ export async function runPageGroups(o: PageCalls): Promise<AgentRunReply> {
         spent += costOf(reply);
         replies[next.at] = reply;
       } catch (e) {
-        // The core has no free place for this call: the calls under way take the group over when they finish.
-        if (hostErrorCode(e) === "BUSY" && running > 1) { queue.push(next); return; }
         spent += costOf(errorDetails(e));
         failure ??= { error: e };
       } finally {
@@ -83,8 +81,10 @@ export async function runPageGroups(o: PageCalls): Promise<AgentRunReply> {
   if (failure === null && queue.length > 0) failure = { error: new Error("stopped before every page was written") };
   if (failure !== null) {
     const { error } = failure as { error: unknown };
+    // Other calls may have written pages, so a refusal must not read as "no agent ran": the changed files are still judged.
+    const code = NOT_STARTED_CODES.has(hostErrorCode(error)) ? "" : hostErrorCode(error);
     throw Object.assign(new Error(error instanceof Error ? error.message : String((error as { message?: unknown } | null)?.message ?? error)), {
-      code: hostErrorCode(error), details: { ...errorDetails(error), usage: { costUsd: spent } },
+      code, details: { ...errorDetails(error), usage: { costUsd: spent } },
     });
   }
   const all = (pick: (r: AgentRunReply) => string[] | undefined): string[] => [...new Set(replies.flatMap((r) => pick(r) ?? []))].sort();

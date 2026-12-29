@@ -7,11 +7,11 @@ import { headAndTail } from "./loopback.ts";
 import type { LoopDefinition, LoopStage } from "./model.ts";
 import { hasProcess } from "./processes.ts";
 import { isPytestIniPath, protectedPaths } from "./protected.ts";
-import { capByBudget, type StageRunResult } from "./runner.ts";
-import { AGENT_TRANSPORT_GRACE_MS, changedPathsNow, dirtyBefore, guardProtected, haltOn, stopReason } from "./stage-guard.ts";
+import { budgetLeftMs, capByBudget, type StageRunResult } from "./runner.ts";
+import { changedPathsNow, dirtyBefore, guardProtected, haltOn, stopReason } from "./stage-guard.ts";
 import { repoPrefixFor } from "./worktree-run.ts";
 import type { AgentRunReply, StageExecContext, HaltState } from "./stage-context.ts";
-import { costOfAgentCall, agentCompleted } from "./stage-agent.ts";
+import { costOfAgentCall, agentCompleted, postAgentRun } from "./stage-agent.ts";
 
 /** The core's default request timeout is 30 s; an agent call runs as long as its body allows, plus this transport grace. */
 const REPAIR_TIMEOUT_MS = 30 * 60 * 1000;
@@ -85,12 +85,8 @@ export async function repairStage(ctx: StageExecContext, s: LoopStage, output: s
   const undo: { paths: string[] | null } = { paths: null };
   const g: GuardedCallOutcome<AgentRunReply> = await guardedAgentCall<AgentRunReply>({
     before,
-    call: () => ctx.core.request<AgentRunReply>("/kb/loop/agent-run", {
-      // agentRunBody carries the stage's write scope (a refactor's input path), which the repair must keep to.
-      method: "POST", body: { ...agentRunBody({ message: message.join("\n\n"), stage: s, repoRoot: ctx.runRoot, timeoutMs: repairMs, projectRoot: ctx.projectRoot, llmDocExists: false }), ...(checksOnlyLlmDoc(s, target.config.stages) ? { writeScope: "llm-doc" as const } : {}), skills: [], model: target.config.repairModel ?? undefined, ...(isFactoryLoop(target) ? { denyWrite: ".factory" as const } : {}) },
-      timeoutMs: repairMs + AGENT_TRANSPORT_GRACE_MS,
-      signal: ctx.signal,
-    }),
+    // agentRunBody carries the stage's write scope (a refactor's input path), which the repair must keep to.
+    call: () => postAgentRun(ctx, { ...agentRunBody({ message: message.join("\n\n"), stage: s, repoRoot: ctx.runRoot, timeoutMs: repairMs, projectRoot: ctx.projectRoot, llmDocExists: false }), ...(checksOnlyLlmDoc(s, target.config.stages) ? { writeScope: "llm-doc" as const } : {}), skills: [], model: target.config.repairModel ?? undefined, ...(isFactoryLoop(target) ? { denyWrite: ".factory" as const } : {}) }, repairMs, budgetLeftMs(s)),
     changedNow: () => changedPathsNow(ctx),
     // A repair gets no Implement exemption (stage = null): it can never edit the verifier. `repairOf: s` only lets
     // a Structure stage's own repair create a missing pytest.ini, and only a pytest.ini vetted by

@@ -57,16 +57,8 @@ test("a call that throws starts no further group, waits for those under way and 
   assert.deepEqual([started, ended], [3, 2]);
 });
 
-test("a core with no free place makes the step slower, not broken; with no call under way it is an error", async () => {
-  let now = 0;
-  const seen = [];
-  const r = await run(31, async (g) => {
-    if (now >= 1) throw coded("BUSY");
-    now++; await tick(2); now--; seen.push(...g); return done(g);
-  });
-  assert.equal(r.changedPaths.length, 31);
-  assert.equal(new Set(seen.map((x) => x.page)).size, 31);
-  await assert.rejects(run(13, async () => { await tick(1); throw coded("BUSY"); }), { code: "BUSY" });
+test("a call the core never took ends the step without reading as \"no agent ran\": the other calls' files are still judged", async () => {
+  await assert.rejects(run(13, async (g) => { if (g[0].page.endsWith("/p1.md")) throw coded("BUSY"); return done(g); }), (e) => e.code === "" && /core says BUSY/.test(e.message));
 });
 
 test("together the calls may spend what the run has left, and take the step's time", async () => {

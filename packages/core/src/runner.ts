@@ -14,7 +14,7 @@ import type { StepReviewResult, StepReviewOutcome, RunnerDeps, LoopRunOutcome, S
 import { pauseClock, withBudgetTimeouts, pauseBetween } from "./run-budget.ts";
 
 export type { StageRunResult, StepSnapshot, StepReviewResult, StepReviewOutcome, ProgressEvent, RunnerDeps, StageOutcome, LoopIterationOutcome, LoopRunOutcome } from "./runner-types.ts";
-export { waitUnlessCancelled, pauseClock, runBudget, pauseBetween, capByBudget } from "./run-budget.ts";
+export { waitUnlessCancelled, pauseClock, runBudget, pauseBetween, capByBudget, budgetLeftMs } from "./run-budget.ts";
 
 /** The run-log line for one step review: its verdict, and on `changes` the finding headlines (at most five). */
 export function stepReviewLogLine(stageName: string, r: Pick<StepReviewResult, "verdict" | "findings" | "reason">): string {

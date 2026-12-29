@@ -13,7 +13,7 @@ import { parentOf } from "./kit/paths.ts";
 import type { LoopDefinition, LoopStage } from "./model.ts";
 import { revertPlan } from "./protected.ts";
 import { decideStepVerdict, parseStepVerdict, STEP_REVIEW_SKILL, STEP_REVIEWS_FILE, STEP_VERDICT_SCHEMA, stepReviewPath, structuredStepVerdict } from "./review.ts";
-import { capByBudget, type StepReviewResult, type StepSnapshot } from "./runner.ts";
+import { budgetLeftMs, capByBudget, type StepReviewResult, type StepSnapshot } from "./runner.ts";
 import { changedPathsNow, dirtyBefore, haltOn, stopReason, wroteReport } from "./stage-guard.ts";
 import { agentCompleted, postAgentRun } from "./stage-agent.ts";
 import type { AgentRunReply, HaltState, StageExecContext } from "./stage-context.ts";
@@ -144,7 +144,7 @@ export async function reviewStepOnce(ctx: StageExecContext, loop: LoopDefinition
   const before = await dirtyBefore(ctx);
   const g: GuardedCallOutcome<AgentRunReply> = await guardedAgentCall<AgentRunReply>({
     before,
-    call: () => postAgentRun(ctx, agentRunBody({ message, stage: { kind: "skill", skillId: STEP_REVIEW_SKILL, outputPath: null, budgetLeftUsd: (stage as { budgetLeftUsd?: number }).budgetLeftUsd }, repoRoot: ctx.runRoot, timeoutMs: reviewMs, projectRoot: ctx.projectRoot, llmDocExists: false, outputSchema: STEP_VERDICT_SCHEMA }), reviewMs),
+    call: () => postAgentRun(ctx, agentRunBody({ message, stage: { kind: "skill", skillId: STEP_REVIEW_SKILL, outputPath: null, budgetLeftUsd: (stage as { budgetLeftUsd?: number }).budgetLeftUsd }, repoRoot: ctx.runRoot, timeoutMs: reviewMs, projectRoot: ctx.projectRoot, llmDocExists: false, outputSchema: STEP_VERDICT_SCHEMA }), reviewMs, budgetLeftMs(stage)),
     changedNow: () => changedPathsNow(ctx),
     check: (paths, b, created) => guardReviewWrites(ctx, paths, b, created),
   });

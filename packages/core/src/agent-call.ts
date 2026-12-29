@@ -10,6 +10,9 @@ export const AGENT_TRANSPORT_GRACE_MS = 60_000;
 /** What a call cut short by the run's own cost limit says (the core's code COST_LIMIT): the limit, not a failure. */
 export const COST_LIMIT_STOP = "cost ceiling reached during this step";
 
+/** The core's answers that mean "not now": it refused the call before any agent started, and a later try may be taken. */
+export const NOT_STARTED_CODES: ReadonlySet<string> = new Set(["BUSY", "SDK_UPDATING", "PLUGIN_UPDATING", "RATE_LIMITED"]);
+
 export interface AgentWrites { changedPaths?: string[]; createdPaths?: string[] }
 
 /** The policy for a set of written paths: a message when they violate it (after acting on them), else null. */
@@ -54,6 +57,8 @@ export async function guardedAgentCall<R extends AgentWrites>(deps: GuardedCallD
     result = await deps.call();
   } catch (e) {
     const error = hostErrorCode(e) === "COST_LIMIT" ? COST_LIMIT_STOP : e instanceof Error ? e.message : String(e);
+    // No agent ran, so what changed meanwhile is someone else's work: never judged, never reverted.
+    if (NOT_STARTED_CODES.has(hostErrorCode(e))) return { result: null, error, writes: [], violation: null };
     const usage = usageFromError(e);
     let now: string[] | null;
     try { now = await deps.changedNow(); } catch { now = null; }

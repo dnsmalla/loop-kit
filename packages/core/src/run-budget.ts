@@ -42,10 +42,15 @@ export async function pauseBetween(deps: RunnerDeps, seconds: number): Promise<v
   await (deps.sleep ? deps.sleep(seconds * 1000) : waitUnlessCancelled(seconds * 1000, deps.isCancelled, deps.halt));
 }
 
+/** What is left of the run's wall-clock budget for this stage's call, its wait for a free place included; undefined without a budget. */
+export function budgetLeftMs(stage: LoopStage): number | undefined {
+  const left = (stage as { budgetLeftSeconds?: number }).budgetLeftSeconds;
+  return left === undefined ? undefined : left * 1000;
+}
+
 /** The longest an agent call may run in `defaultMs` terms, given a stage that `runNativeLoop` clamped to the remaining wall clock. */
 export function capByBudget(stage: LoopStage, defaultMs: number): number {
-  const left = (stage as { budgetLeftSeconds?: number }).budgetLeftSeconds;
-  return left === undefined ? defaultMs : Math.min(defaultMs, left * 1000);
+  return Math.min(defaultMs, budgetLeftMs(stage) ?? Infinity);
 }
 
 /**

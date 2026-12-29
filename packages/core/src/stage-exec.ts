@@ -19,7 +19,7 @@ import { INPUT_PATH_SKILLS } from "./input-path.ts";
 import type { LoopDefinition, LoopStage } from "./model.ts";
 import { procOf } from "./processes.ts";
 import { isTestFileName, isTestPath, protectedPaths, revertPlan } from "./protected.ts";
-import { capByBudget, type RunnerDeps, type StageRunResult } from "./runner.ts";
+import { budgetLeftMs, capByBudget, type RunnerDeps, type StageRunResult } from "./runner.ts";
 import { hasReviewFixes, reviewFixOrder, planWithReviewFixes, reviewTasks } from "./plan-review.ts";
 import { lostSince, noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
 import { appliedStatus, checkSkillResult, isCodePath, outsideBatch, withAppliedLine } from "./step-contract.ts";
@@ -188,13 +188,13 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
         groups: pages, timeoutMs, budgetUsd: (s as { budgetLeftUsd?: number }).budgetLeftUsd, isCancelled: ctx.isCancelled,
         call: (group, ms, budgetLeftUsd) => postAgentRun(ctx, agentRunBody({
           message: [...parts, pageGroupNote(group, pages.length)].join("\n\n"), stage: { ...s, budgetLeftUsd }, repoRoot: ctx.runRoot, timeoutMs: ms, projectRoot: ctx.projectRoot, llmDocExists,
-        }), ms),
+        }), ms, ms),
       });
       const body = { ...agentRunBody({ message: parts.join("\n\n"), stage: s, repoRoot: ctx.runRoot, timeoutMs, projectRoot: ctx.projectRoot, llmDocExists }), ...(checkChannel ? { checkChannel } : {}) };
-      if (!checkChannel) return postAgentRun(ctx, body, timeoutMs);
+      if (!checkChannel) return postAgentRun(ctx, body, timeoutMs, budgetLeftMs(s));
       const served = serveChecks(ctx, s, target, verifyStages, checkChannel, halt);
       // The core pauses the step's timer while a check runs, so the request may outlast the step's own limit by that much.
-      return postAgentRun(ctx, body, timeoutMs + CHECK_RUNS_PER_STEP * CHECK_ANSWER_TIMEOUT_MS).finally(served.stop);
+      return postAgentRun(ctx, body, timeoutMs + CHECK_RUNS_PER_STEP * CHECK_ANSWER_TIMEOUT_MS, budgetLeftMs(s)).finally(served.stop);
     },
     changedNow: () => changedPathsNow(ctx),
     check: async (paths, b, created) => {
