@@ -7,6 +7,7 @@
   before. Stop ends the wait at once. This holds for steps, repairs and step reviews. After the wait the list of files that
   were already changed is read again, so an edit made meanwhile is never put back.
 - Core: the wait is a function of its own, `whenTaken` in `agent-call`, for every caller of the core's agent route.
+- Core: the improvement review waits in the same way. `isStopped` ends the wait, `onWait` tells the host why it waits.
 - Auto Tasks: a custom task waits in the same way. It failed before. `onWait` tells the host why it waits.
 - Core: the Doc Writer shares a doc index of more than five pages out over several agent calls, up to three at a time.
   One call for all pages re-read its earlier pages on every turn and could stop at the core's turn limit. The calls share

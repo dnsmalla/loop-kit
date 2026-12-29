@@ -212,3 +212,29 @@ test("the reviewer sees each step's skill and what the app already hands on", ()
   assert.match(message, /"skillId": "skills\/writing-plans"/);
   assert.match(message, /the code step's next message carries the failed output or the findings/);
 });
+
+test("a review the core has no place for waits and then runs; one that is stopped sends and saves nothing more, and can start again", async (t) => {
+  let now = 1_000_000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (f, ms = 0) => { now += ms; queueMicrotask(f); return 0; });
+  const busyFor = (times) => {
+    const core = fakeCore(), send = core.request.bind(core);
+    let refused = 0;
+    core.request = async (path, opts) => {
+      if (path !== "/kb/loop/agent-run" || refused >= times) return send(path, opts);
+      refused++;
+      throw Object.assign(new Error("no free place"), { code: "BUSY" });
+    };
+    return { core, refused: () => refused };
+  };
+  const lines = [];
+  const late = busyFor(2);
+  assert.equal((await runReview({ core: late.core, projectRoot: "/p", loop: loop(), onWait: (line) => lines.push(line) })).saved, 1);
+  assert.equal(late.refused(), 2);
+  assert.deepEqual(lines, ["waiting to start: no free place"]);
+  const left = busyFor(Infinity);
+  await assert.rejects(runReview({ core: left.core, projectRoot: "/p", loop: loop(), isStopped: () => left.refused() > 0 }), { code: "BUSY" });
+  assert.equal(left.refused(), 1);
+  assert.equal(left.core.calls.some((c) => c.path === "/kb/loop/improve/proposals"), false);
+  assert.equal((await runReview({ core: fakeCore(), projectRoot: "/p", loop: loop() })).saved, 1);
+});

@@ -2,6 +2,7 @@
 // recorded signals, then keeps only proposals that pass the code gate (validateChange) and cite real evidence.
 // The model's reply is untrusted input; signal content is fenced as data in the message.
 import type { LoopDefinition } from "../model.ts";
+import { whenTaken } from "../agent-call.ts";
 import { fenceAsData } from "../factory.ts";
 import type { AgentRunReply, CoreFetch } from "../stage-context.ts";
 import { shareableScope, validateChange, resolveStage, type ImprovementChange } from "./change.ts";
@@ -185,8 +186,8 @@ interface ReviewState {
 
 const reviewing = new Set<string>();
 
-/** One review of a loop's new signals; one at a time per loop. A cursor race with another review is reported as skipped. */
-export async function runReview(deps: { core: CoreFetch; projectRoot: string; loop: LoopDefinition }): Promise<{ saved: number; dropped: { reason: string }[] } | { failed: string } | { skipped: "no new signals" | "a review is already running" | "another review saved first" }> {
+/** One review of a loop's new signals; one at a time per loop. It waits for its turn (`whenTaken`) until `isStopped`. A cursor race with another review is reported as skipped. */
+export async function runReview(deps: { core: CoreFetch; projectRoot: string; loop: LoopDefinition; isStopped?: () => boolean; onWait?: (line: string) => void }): Promise<{ saved: number; dropped: { reason: string }[] } | { failed: string } | { skipped: "no new signals" | "a review is already running" | "another review saved first" }> {
   const { core, projectRoot, loop } = deps;
   if (reviewing.has(loop.id)) return { skipped: "a review is already running" };
   reviewing.add(loop.id);
@@ -198,9 +199,9 @@ export async function runReview(deps: { core: CoreFetch; projectRoot: string; lo
     const input = state.reviewInput;
     if (!input || input.signals.length === 0) return { skipped: "no new signals" };
     const message = buildReviewMessage(loop, input.signals, REVIEW_MAX_CHARS, state.loops?.[loop.id]?.history ?? []);
-    const run = await core.request<AgentRunReply>("/kb/loop/agent-run", {
+    const run = await whenTaken(() => core.request<AgentRunReply>("/kb/loop/agent-run", {
       method: "POST", body: { message, skills: [], repoRoot: projectRoot, readOnly: true, role: "loop", timeoutMs: REVIEW_TIMEOUT_MS }, timeoutMs: REVIEW_TIMEOUT_MS + 30000,
-    });
+    }), { isStopped: deps.isStopped, onWait: deps.onWait });
     const { proposals, dropped } = parseProposals(run.reply ?? "", loop, input.signals);
     // An unreadable reply is a failed review, not an empty one: saving would advance the cursor and lose these signals for good.
     const unreadable = dropped.find((d) => d.reason === NOT_JSON || d.reason === NO_LIST);
