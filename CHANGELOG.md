@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Autotasks: the package's entry exports the run-output helpers too.
 - Autotasks: one damaged row in the stored custom tasks no longer makes every later save fail in silence, and
   `saveCustomTasks` returns false when the storage refused the tasks.
 - Autotasks: a schedule is described only when its time is one plain time. `0 * * * 1` was shown as "Every hour" and

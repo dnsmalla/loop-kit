@@ -1,6 +1,7 @@
 export * from "./cron.ts";
 export * from "./due.ts";
 export * from "./custom-schedule.ts";
+export * from "./run-output.ts";
 export * from "./scheduled-run.ts";
 export * from "./run-custom.ts";
 export * from "./read-only.ts";
