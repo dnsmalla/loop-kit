@@ -135,9 +135,7 @@
   PLAN.md; round findings go to `.factory/FINDINGS.md` (never PLAN.md) and a fix round gets only the latest one.
 - Core: the run log shows each step review's verdict (`stepReviewLogLine`); step review counts say how many
   approvals came after changes; step comments say "round N", and TASK.md names an issue as `owner/repo#N`.
-
 - Core: the Loop schedule (`loop-schedule.ts`, `schedule-tick.ts`) is removed; hosts schedule work through Auto Tasks.
-
 - Core: `startRefusal` refuses a task on a loop with no enabled AI step (`takesTask`), so a run is no longer "passed" after ignoring it.
 - Core: a run with the issue trail off no longer logs "issue trail: no issue"; the "(see the line above)" hint is gone.
 - Generator: `validateLoopSpec(spec, { allowedVerify })` now treats the spec as untrusted input. It never throws,
@@ -146,43 +144,11 @@
 - Every package builds `dist/` on `npm pack`/`npm publish` (`prepack`).
 - README: how `dist/` is built, and what "pure core" does and does not promise.
 
-## [0.1.0] - 2026-12-09
+## [0.7.0] - 2026-12-10
 
-- Extracted the Loop module from `llm-ide` into `loop-kit`, preserving its git history.
-- Added the Loop repository boundary and roadmap.
-- The llm-ide desktop consumes this repository as the `ui/screens/loop` submodule.
-
-## [0.2.0] - 2026-12-09
-
-- Added `packages/core`, a standalone pure Loop core with its own tests, typecheck and CI.
-- Added local host contracts and generated-data copies so core tests run without llm-ide.
-- llm-ide now consumes the core through thin re-export shims; the source lives only in `packages/core`.
-
-## [0.3.0] - 2026-12-09
-
-- loop-kit is now a domain library; the Loop and Auto Tasks screens live in the host app.
-- `packages/core` remains the standalone Loop core.
-
-## [0.4.0] - 2026-12-09
-
-- Added `packages/autotasks`: cron, due rules, schedules, run planning, read-only policy and usage limits.
-- Added the Auto Tasks package to loop-kit CI.
-
-## [0.5.0] - 2026-12-09
-
-- Added `packages/generator`: host-neutral Loop specifications, a professional baseline process and validation.
-
-## [0.5.1] - 2026-12-10
-
-- Align package versions with the repository release.
-- CI now watches and tests every package under `packages/`.
-- Document the Auto Tasks and generator packages.
-
-## [0.6.0] - 2026-12-10
-
-- Converted the repository to an npm workspace.
-- `@dnsmalla/loop-kit-autotasks` now depends on `@dnsmalla/loop-kit-core` and imports its package subpaths.
-- CI installs and tests the workspace from one root lockfile.
+- Build `dist/` JavaScript and declarations for every package.
+- Publishable package metadata (`files`, public packages) and dist exports.
+- Autotasks now consumes the compiled core package.
 
 ## [0.6.1] - 2026-12-10
 
@@ -190,8 +156,40 @@
 - Export the core's public module entry points for host consumers.
 - Declare Node 22+ for every package.
 
-## [0.7.0] - 2026-12-10
+## [0.6.0] - 2026-12-10
 
-- Build `dist/` JavaScript and declarations for every package.
-- Publishable package metadata (`files`, public packages) and dist exports.
-- Autotasks now consumes the compiled core package.
+- Converted the repository to an npm workspace.
+- `@dnsmalla/loop-kit-autotasks` now depends on `@dnsmalla/loop-kit-core` and imports its package subpaths.
+- CI installs and tests the workspace from one root lockfile.
+
+## [0.5.1] - 2026-12-10
+
+- Align package versions with the repository release.
+- CI now watches and tests every package under `packages/`.
+- Document the Auto Tasks and generator packages.
+
+## [0.5.0] - 2026-12-09
+
+- Added `packages/generator`: host-neutral Loop specifications, a professional baseline process and validation.
+
+## [0.4.0] - 2026-12-09
+
+- Added `packages/autotasks`: cron, due rules, schedules, run planning, read-only policy and usage limits.
+- Added the Auto Tasks package to loop-kit CI.
+
+## [0.3.0] - 2026-12-09
+
+- loop-kit is now a domain library; the Loop and Auto Tasks screens live in the host app.
+- `packages/core` remains the standalone Loop core.
+
+## [0.2.0] - 2026-12-09
+
+- Added `packages/core`, a standalone pure Loop core with its own tests, typecheck and CI.
+- Added local host contracts and generated-data copies so core tests run without llm-ide.
+- llm-ide now consumes the core through thin re-export shims; the source lives only in `packages/core`.
+
+## [0.1.0] - 2026-12-09
+
+- Extracted the Loop module from `llm-ide` into `loop-kit`, preserving its git history.
+- Added the Loop repository boundary and roadmap.
+- The llm-ide desktop consumes this repository as the `ui/screens/loop` submodule.
