@@ -5,7 +5,8 @@
 import { parseNoChange, parseStepsNeeded } from "./no-change.ts";
 import { runCommandLines } from "./run-command.ts";
 import { guardedAgentCall } from "./agent-call.ts";
-import { evaluateArtifact } from "./artifact.ts";
+import { evaluateArtifact, indexRows } from "./artifact.ts";
+import { PAGE_CALLS_AT_ONCE, pageGroupNote, pageGroups, runPageGroups } from "./doc-pages.ts";
 import { ROADMAP_CONTRACT, checkRoadmap } from "./refactor-areas.ts";
 import { TEST_PLAN_PATH, orderMark, withoutOrder } from "./test-plan.ts";
 import { FACTORY_REVIEW_SKILL, PLAN_FILE, REFACTOR_MOVE_SKILLS, REVIEW_PATH, TEST_WRITING_SKILLS, agentRunBody, batchDiffSection, factoryCheckStages, factoryRole, factoryStageNotes, fencedBlock, findingsSection, guardedPaths, isFactoryLoop, readsCollectedPlans, readsProjectDocs, reviewDiffSection, unresolvedStepReviewsSection, verifyCommandOf, writeScopeFor } from "./factory.ts";
@@ -173,12 +174,22 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
     : false;
   if (llmDocExists && readsCollectedPlans(s.skillId) && ctx.runRoot !== ctx.projectRoot) parts.push(`The project's collected plans are in ${ctx.projectRoot}/llm-doc/plans (read only). Use them as the source plans, together with any in the Input directory.`);
   const timeoutMs = capByBudget(s, (s.timeoutSeconds ?? 1800) * 1000);
+  // Only the unedited prompt is known to mean "every page of the index", so only that one is shared out.
+  const index = procOf(s) === "docs.write" && !isFactoryLoop(target) && followsRegistry(s) && targetPath && outputPath ? await readRunFile(ctx, targetPath) : null;
+  const pages = index === null ? null : pageGroups(indexRows(index, outputPath!.replace(/^\.\/|\/+$/g, "")));
+  if (pages) ctx.log(`${s.name}: ${pages.flat().length} pages in ${pages.length} calls, up to ${PAGE_CALLS_AT_ONCE} at a time`);
   let skippedProtected: string[] = [];
   /** Existing tests the writer edited and the loop put back: they are no work of this step. */
   let putBack: string[] = [];
   const g = await guardedAgentCall<AgentRunReply>({
     before,
     call: () => {
+      if (pages) return runPageGroups({
+        groups: pages, timeoutMs, budgetUsd: (s as { budgetLeftUsd?: number }).budgetLeftUsd, isCancelled: ctx.isCancelled,
+        call: (group, ms, budgetLeftUsd) => postAgentRun(ctx, agentRunBody({
+          message: [...parts, pageGroupNote(group, pages.length)].join("\n\n"), stage: { ...s, budgetLeftUsd }, repoRoot: ctx.runRoot, timeoutMs: ms, projectRoot: ctx.projectRoot, llmDocExists,
+        }), ms),
+      });
       const body = { ...agentRunBody({ message: parts.join("\n\n"), stage: s, repoRoot: ctx.runRoot, timeoutMs, projectRoot: ctx.projectRoot, llmDocExists }), ...(checkChannel ? { checkChannel } : {}) };
       if (!checkChannel) return postAgentRun(ctx, body, timeoutMs);
       const served = serveChecks(ctx, s, target, verifyStages, checkChannel, halt);

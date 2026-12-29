@@ -114,10 +114,23 @@ const PAGE_ROW = /^#{2,4}\s+(.*?)\s*(?:→|->)\s*(?:\[[^\]]*\]\()?[`[(]*([^`\]()
 /** `removed` as a mark at the end of an area's name or after its page, not a word in the name ("Removed-item cleanup"). */
 const REMOVED_MARK = /\bremoved[)\]`*]*\s*$/i;
 
-/** The pages a doc index lists, relative to the doc folder; an area marked `removed` needs no page. */
+/** The page rows of a doc index, each page once, relative to the repo root; `removed` when its area is marked so. */
+export function indexRows(index: string, docDir: string): { page: string; removed: boolean }[] {
+  const rows = new Map<string, boolean>();
+  for (const l of index.split("\n")) {
+    const m = PAGE_ROW.exec(l);
+    if (!m) continue;
+    const name = trimPath(m[2]!);
+    const page = name.startsWith(`${docDir}/`) ? name : `${docDir}/${name}`;
+    const removed = REMOVED_MARK.test(m[1]!) || REMOVED_MARK.test(l.slice(m[0].length));
+    rows.set(page, removed && (rows.get(page) ?? true));
+  }
+  return [...rows].map(([page, removed]) => ({ page, removed }));
+}
+
+/** The pages a doc index lists; an area marked `removed` needs no page. */
 export function indexedPages(index: string, docDir: string): string[] {
-  const pages = index.split("\n").flatMap((l) => { const m = PAGE_ROW.exec(l); return m && !REMOVED_MARK.test(m[1]!) && !REMOVED_MARK.test(l.slice(m[0].length)) ? [trimPath(m[2]!)] : []; });
-  return [...new Set(pages.map((p) => (p.startsWith(`${docDir}/`) ? p : `${docDir}/${p}`)))];
+  return indexRows(index, docDir).filter((r) => !r.removed).map((r) => r.page);
 }
 
 export interface ArtifactRoots { repoPrefix: string; projectPrefix: string }

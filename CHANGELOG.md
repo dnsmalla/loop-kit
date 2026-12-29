@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Core: the Doc Writer shares a doc index of more than five pages out over several agent calls, up to three at a time.
+  One call for all pages re-read its earlier pages on every turn and could stop at the core's turn limit. The calls share
+  the step's time and the run's spend; a prompt the user wrote stays one call.
 - Core: a Refactor apply whose reply forgets its `Applied: R<n>` line is no longer run again when the plan already shows
   that batch as done or skipped. In a real run this cost 4 of 12 AI calls. The checks of the changed files are unchanged.
 
