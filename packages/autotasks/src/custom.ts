@@ -60,18 +60,28 @@ export function loadCustomTasks(projectRoot: string, storage: Storage | undefine
   } catch { return []; }
 }
 
-export function saveCustomTasks(tasks: readonly CustomAutoTask[], projectRoot: string, storage: Storage | undefined = globalThis.localStorage): void {
-  if (!storage) return;
+/** The rows in the storage. Unreadable text counts as none: `loadCustomTasks` cannot read it either, and it must not block every later save. */
+function storedRows(storage: Storage): unknown[] {
   try {
     const all = JSON.parse(storage.getItem(KEY) ?? "[]") as unknown;
-    const roots = new Set(tasks.map((t) => normaliseProjectRoot(t.projectRoot)));
-    const root = normaliseProjectRoot(projectRoot);
-    if (root) roots.add(root);
-    const others = Array.isArray(all) ? all.filter((t) => !roots.has(normaliseProjectRoot((t as CustomAutoTask)?.projectRoot ?? ""))) : [];
-    // Written as mode "review": a desktop build from before Implement was removed lists only rows whose mode is
-    // review or implement, and its next save would drop every other row.
+    return Array.isArray(all) ? all : [];
+  } catch { return []; }
+}
+
+/** Replaces the project's tasks. False when the storage refused them (it is full): they are then gone after a restart. */
+export function saveCustomTasks(tasks: readonly CustomAutoTask[], projectRoot: string, storage: Storage | undefined = globalThis.localStorage): boolean {
+  if (!storage) return false;
+  const roots = new Set([projectRoot, ...tasks.map((t) => t.projectRoot)].map(normaliseProjectRoot));
+  const others = storedRows(storage).filter((t) => {
+    const root = (t as CustomAutoTask | null)?.projectRoot;
+    return typeof root !== "string" || !roots.has(normaliseProjectRoot(root));
+  });
+  // Written as mode "review": a desktop build from before Implement was removed lists only rows whose mode is
+  // review or implement, and its next save would drop every other row.
+  try {
     storage.setItem(KEY, JSON.stringify([...others, ...tasks.map((t) => ({ ...t, mode: "review" }))]));
-  } catch { /* session only */ }
+    return true;
+  } catch { return false; }
 }
 
 export interface CustomTaskDraft { name: string; prompt: string; cron: string; enabled?: boolean }

@@ -88,3 +88,14 @@ test("custom task: a saved row carries mode review for the older build, and the 
   const [loaded] = loadCustomTasks(ROOT, s);
   assert.equal("mode" in loaded, false);
 });
+
+test("custom task: damaged storage never blocks a save, and a refused save is reported", () => {
+  const s = storage();
+  const task = createCustomTask(ROOT, { name: "Nightly", prompt: "p", cron: "" }, "custom-one");
+  for (const damaged of ["{not json", "{}", JSON.stringify([null, 7, { projectRoot: 5 }])]) {
+    s.setItem("llmide.customAutoTasks.v1", damaged);
+    assert.equal(saveCustomTasks([task], ROOT, s), true, damaged);
+    assert.deepEqual(loadCustomTasks(ROOT, s).map((t) => t.name), ["Nightly"], damaged);
+  }
+  assert.equal(saveCustomTasks([task], ROOT, { ...s, setItem() { throw new Error("quota"); } }), false);
+});
