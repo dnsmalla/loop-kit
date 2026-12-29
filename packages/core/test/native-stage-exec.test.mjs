@@ -2491,7 +2491,7 @@ test("split layout: the plan steps may read the project's llm-doc and are told w
   assert.equal((await run({ outputPath: "docs/PLAN.md" })).extraRoots, undefined);
 });
 
-/** Apply fails once although it marked R1 done (its reply names no batch), then runs again after the repair. */
+/** Apply runs out of turns once although it marked R1 done, then runs again after the repair. */
 async function applyTwice({ inputPath = "", files = ["src/a.py"] } = {}) {
   let plan = "# Plan\n\n### R1 Move a (status: todo)\n- Files: src/a.py\n\n### R2 Move b (status: todo)\n- Files: src/b.py\n";
   const fs = { async read(p) { if (!p.endsWith("REFACTOR.md")) throw Object.assign(new Error("missing"), { code: "not_found" }); return { status: "ok", text: plan }; } };
@@ -2500,7 +2500,7 @@ async function applyTwice({ inputPath = "", files = ["src/a.py"] } = {}) {
   const core = { async request(_p, o) {
     sent.push(o.body.message);
     if (sent.length === 1) plan = plan.replace("(status: todo)", "(status: done)");
-    return { ran: true, resultSubtype: "success", reply: sent.length === 1 ? "Moved the module." : "Applied: R1", changedPaths: sent.length === 1 ? files : [], createdPaths: [] };
+    return { ran: true, resultSubtype: sent.length === 1 ? "error_max_turns" : "success", reply: sent.length === 1 ? "Moved the module." : "Applied: R1", changedPaths: sent.length === 1 ? files : [], createdPaths: [] };
   } };
   const { host } = fakeHost({ loop_worktree_checkpoint: "tree1", loop_worktree_diff: { text: bodyDiff(files[0]), truncated: false, files } });
   const deps = createStageDeps(ctxOf({ host, core, fs, runId: "r1", runRoot: "/p/system/loop-worktrees/r1" }).ctx, { ...loopOf([apply]), defaultKey: "refactor", inputPath });
@@ -2515,6 +2515,22 @@ test("Apply that runs again after its repair stays on its own batch and does not
   assert.doesNotMatch(sent[0], /start no other batch/);
   assert.match(sent[1], /^Batch R1 was applied, .* start no other batch, and end with `Applied: R1`\.$/m);
   assert.equal(second.ok, true, `the batch's earlier changes count: ${second.output}`);
+});
+
+test("Apply whose reply forgets the `Applied:` line counts for the batch the plan now shows as ended, with no second run", async () => {
+  const run = async ({ mark = "done", next = "todo", changedPaths = ["src/a.py"], over = {} } = {}) => {
+    let plan = `# Plan\n\n### R1 Move a (status: todo)\n- Files: src/a.py\n\n### R2 Move b (status: ${next})\n- Files: src/b.py\n`;
+    const fs = { async read(p) { if (!p.endsWith("REFACTOR.md")) throw Object.assign(new Error("missing"), { code: "not_found" }); return { status: "ok", text: plan }; } };
+    const apply = initialProjectStore("npm test").loops.find((l) => l.defaultKey === "refactor").config.stages.find((s) => s.skillId === "skills/refactor-apply");
+    const core = { async request() { plan = plan.replace("(status: todo)", `(status: ${mark})`); return { ran: true, resultSubtype: "success", reply: "Moved the module.", changedPaths, createdPaths: [] }; } };
+    return createStageDeps(ctxOf({ core, fs }).ctx, { ...loopOf([apply]), defaultKey: "refactor", ...over }).runStage(apply, []);
+  };
+  assert.equal((await run()).ok, true);
+  // Still refused: the batch was left open, another batch's old status is no proof, no code changed, or a file outside the scope did.
+  assert.match((await run({ mark: "todo" })).output, /no 'Applied: R<n>' line/);
+  assert.match((await run({ mark: "todo", next: "done" })).output, /no 'Applied: R<n>' line/);
+  assert.match((await run({ changedPaths: [] })).output, /marked R1 done but changed no code/);
+  assert.match((await run({ changedPaths: ["src/other/x.py"], over: { inputPath: "src/billing" } })).output, /outside the input path/);
 });
 
 test("Apply that runs again is still judged by what its first try changed outside the input path", async () => {

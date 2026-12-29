@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Core: a Refactor apply whose reply forgets its `Applied: R<n>` line is no longer run again when the plan already shows
+  that batch as done or skipped. In a real run this cost 4 of 12 AI calls. The checks of the changed files are unchanged.
+
 ## [0.8.0] - 2026-12-29
 
 - loop-kit is now under the MIT licence. Each package ships the licence text.

@@ -88,6 +88,16 @@ async function checkTestWriter(input: SkillResultInput): Promise<string | null> 
 /** The number of the batch the reply's last `Applied:` line names. */
 const appliedId = (reply: string): string | undefined => [...reply.matchAll(APPLIED)].at(-1)?.[1];
 
+/**
+ * Apply's reply, with the `Applied:` line added when it names no batch but the plan already shows `batch`, the one this
+ * step started with, as ended. The plan is the record: a forgotten last line is no reason to run the agent again.
+ */
+export function withAppliedLine(reply: string, batch: string | undefined, plan: string): string {
+  if (batch === undefined || appliedId(reply) !== undefined) return reply;
+  const line = `Applied: ${batch}`;
+  return ["done", "skipped"].includes(appliedStatus(line, plan) ?? "") ? `${reply}\n${line}` : reply;
+}
+
 /** The status the plan gives the batch that Apply's reply names, or null when the reply names none or the plan has no such batch. */
 export function appliedStatus(reply: string, plan: string): string | null {
   const id = appliedId(reply);

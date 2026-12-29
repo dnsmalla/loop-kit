@@ -21,7 +21,7 @@ import { isTestFileName, isTestPath, protectedPaths, revertPlan } from "./protec
 import { capByBudget, type RunnerDeps, type StageRunResult } from "./runner.ts";
 import { hasReviewFixes, reviewFixOrder, planWithReviewFixes, reviewTasks } from "./plan-review.ts";
 import { lostSince, noteUnresolvedStep, readRunFile, reviewStepOnce, takeStepSnapshot } from "./step-review-exec.ts";
-import { appliedStatus, checkSkillResult, isCodePath, outsideBatch } from "./step-contract.ts";
+import { appliedStatus, checkSkillResult, isCodePath, outsideBatch, withAppliedLine } from "./step-contract.ts";
 import { changedPathsNow, dirtyBefore, guardProtected, haltOn, runChangesNow, stopReason, wroteReport } from "./stage-guard.ts";
 import { reviewModeOf, STEP_REVIEWS_FILE } from "./review.ts";
 import { changedPathArgs, repoPrefixFor, stageHostArgs } from "./worktree-run.ts";
@@ -248,7 +248,9 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   // A batch checked again is judged by everything it changed, not only by what this call added to it.
   const earlier = redoBatch ? (await batchDiff(ctx, halt.applyTree))?.files ?? [] : [];
   const written = [...new Set([...earlier, ...(g.result.changedPaths ?? []), ...(g.result.createdPaths ?? [])])];
-  const reply = g.result.reply ?? "";
+  const said = g.result.reply ?? "";
+  const reply = s.skillId === "skills/refactor-apply" ? withAppliedLine(said, halt.applyBatch, await readPlanText(ctx) ?? "") : said;
+  if (reply !== said) ctx.log(`the reply names no batch; the plan shows ${halt.applyBatch} as ended, so the step counts for it`);
   // Undone here, not left to a repair: the next try measures the batch again and would take a stray edit for the batch's own.
   const stray = batch ? outsideBatch(batch.files, written) : [];
   if (stray.length) {
