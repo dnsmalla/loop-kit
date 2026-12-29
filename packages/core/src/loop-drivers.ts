@@ -1,6 +1,7 @@
 // The driver choice for one loop run: which function walks the loop's steps. One copy, called by the Loop page and by
 // the run manager, so a loop runs the same way wherever it is started. No React and no host imports: the host call, the
 // file API and the loggers come in through `DriverInput`.
+import { isNotFound } from "./kit/host-error.ts";
 import type { FsApi } from "./types/fs.ts";
 import { hasRealProgress, runAllPasses } from "./all-passes.ts";
 import { configFor, isFactoryLoop } from "./factory.ts";
@@ -82,7 +83,7 @@ function stepDriverOpts(i: DriverInput, run: RunInfo, planRel: string) {
         const r = await i.fs.read(planPath, 2_000_000);
         return r.status === "ok" ? (r.text ?? null) : null;
       } catch (e) {
-        if (["not_found", "missing"].includes(String((e as { code?: unknown } | null)?.code ?? ""))) return null;
+        if (isNotFound(e)) return null;
         throw e;
       }
     },

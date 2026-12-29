@@ -63,7 +63,7 @@ export async function markSetupDone(fs: ReadFs & Pick<FsApi, "write">, prefix: s
   if (!install) return;
   const path = markerPath(prefix, install.dir);
   try {
-    // A marker from an earlier install is overwritten against the hash just read; no marker is created from null.
+    // Against the hash just read: an earlier install's marker is replaced, and a first one is created (null).
     const current = await fs.read(path, 1000).then((r) => (r.status === "ok" ? r.hash : null), () => null);
     await fs.write(path, `${await lockHash(fs, prefix, install.lockfile) ?? "no-lockfile"}\n`, { expected_hash: current });
   } catch { /* repeated next run */ }

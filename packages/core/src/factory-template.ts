@@ -8,7 +8,7 @@ import { DETECTED_STRUCTURE, DETECTED_TEST } from "./environment.ts";
 import { FACTORY_TEMPLATE, factoryRole, isCustomStage, type FactoryRole } from "./factory.ts";
 import { clampIterations, type LoopDefinition, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { isRecord } from "./kit/decode.ts";
-import { hostErrorCode } from "./kit/host-error.ts";
+import { hostErrorCode, isNotFound } from "./kit/host-error.ts";
 import { type TemplateStage, type FactoryTemplate, BUILT_IN, builtInStage, REQUIRED, REVIEW_AFTER_ROLES, PROMPT_ROLES, BETWEEN_REVIEW_AND_GATE, verdictPathProblem, SKILL, type TemplateRole, type TemplateParse, MAX_TEXT, parseFactoryTemplate, type TemplateError } from "./factory-template-parse.ts";
 
 export { type TemplateRole, type TemplateStage, type TemplateBudget, type FactoryTemplate, type TemplateError, type TemplateParse, parseFactoryTemplate } from "./factory-template-parse.ts";
@@ -283,7 +283,7 @@ export async function readTemplateFile(fs: Pick<FsApi, "read">): Promise<Templat
   try {
     r = await fs.read(TEMPLATE_FILE, MAX_TEXT + 1);
   } catch (e) {
-    if (hostErrorCode(e) === "not_found" || hostErrorCode(e) === "missing") return { kind: "missing" };
+    if (isNotFound(e)) return { kind: "missing" };
     throw e;
   }
   const text = r.status === "ok" && typeof r.text === "string" ? r.text : "";

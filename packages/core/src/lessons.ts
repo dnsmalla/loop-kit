@@ -9,11 +9,6 @@ export const SELF_IMPROVEMENT_DIR = "system/self-improvement";
 export const MAX_LESSON_CHARS = 2000;
 const MANIFEST_FILE = "system/self-improvement/manifest.json";
 
-/**
- * Creates system/self-improvement/ with a manifest at once (`root: null`: the core fills in this project's real path
- * on its next read). A folder without a manifest is treated as of unknown origin and reviewed, so every creator writes
- * one. Both steps tolerate "already there".
- */
 // Set by the open Loop page (NativeLoopScreen): POST /kb/agent/self-improvement/claim for the open project. Called
 // before the desktop writes the folder (so the core's shell guard never undoes the app's own write) and after it
 // creates it (so the new manifest gets this project's real root at once). Best effort: unset or failing, writes go on.
@@ -23,6 +18,11 @@ export async function beforeLearnedWrite(): Promise<void> {
   try { await learnedWriteHook?.(); } catch { /* best effort */ }
 }
 
+/**
+ * Creates system/self-improvement/ with a manifest at once (`root: null`: the core fills in this project's real path
+ * on its next read). A folder without a manifest is treated as of unknown origin and reviewed, so every creator writes
+ * one. Both steps tolerate "already there".
+ */
 export async function createSelfImprovementFolder(fs: { create?: (path: string, kind: "file" | "dir") => Promise<string>; write: (path: string, text: string, opts: { expected_hash: string | null; encoding: "utf-8"; bom: boolean }) => Promise<unknown> }): Promise<void> {
   if (!fs.create) return;
   await fs.create(SELF_IMPROVEMENT_DIR, "dir").catch(() => undefined);

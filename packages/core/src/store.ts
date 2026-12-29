@@ -6,7 +6,7 @@ import { loopRunsInWorktree } from "./worktree-run.ts";
 import { decodeProjectStore, encodeProjectStore, type LoopProjectStore } from "./model.ts";
 import { processDef, procOf } from "./processes.ts";
 import { beforeLearnedWrite, createSelfImprovementFolder, decodeLessons, encodeLessons, LESSONS_FILE, lessonsOf, overlayLessons, withoutLessons, type LessonEntry } from "./lessons.ts";
-import { ensureDir, hostErrorCode } from "./kit/host-error.ts";
+import { ensureDir, isNotFound } from "./kit/host-error.ts";
 
 export const LOOP_FILE = "system/loop.json";
 
@@ -24,7 +24,7 @@ export async function loadLoops(fs: LoopFs, path = LOOP_FILE): Promise<LoopLoad>
   try {
     read = await fs.read(path, 4_000_000);
   } catch (e) {
-    if (hostErrorCode(e) === "missing" || hostErrorCode(e) === "not_found") return { kind: "missing" };
+    if (isNotFound(e)) return { kind: "missing" };
     throw e;
   }
   if (read.status !== "ok" || read.text === null || read.hash === null) {
@@ -73,7 +73,7 @@ async function readLessons(fs: LoopFs): Promise<LessonsRead> {
   try {
     read = await fs.read(LESSONS_FILE, 4_000_000);
   } catch (e) {
-    if (hostErrorCode(e) === "missing" || hostErrorCode(e) === "not_found") return { kind: "missing" };
+    if (isNotFound(e)) return { kind: "missing" };
     throw e;
   }
   if (read.status !== "ok" || read.text === null || read.hash === null) return { kind: "corrupt" };

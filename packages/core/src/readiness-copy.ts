@@ -1,7 +1,7 @@
 // The app (not the agent) copies a Factory run's .factory/READINESS.md to llm-doc/factory/<yyyy>/<MM>/ after the run
 // (spec A3), so the Review Conflicts tree shows it. This is the only write a Factory run makes outside its worktree.
 import type { FsApi } from "./types/fs.ts";
-import { ensureDir, hostErrorCode } from "./kit/host-error.ts";
+import { ensureDir, hostErrorCode, isNotFound } from "./kit/host-error.ts";
 import { parentOf } from "./kit/paths.ts";
 
 export type ReadinessFs = Pick<FsApi, "read" | "create" | "write">;
@@ -22,7 +22,7 @@ export async function copyReadiness(fs: ReadinessFs, runRootPrefix: string, runI
     if (r.status !== "ok" || r.text === null) return false;
     text = r.text;
   } catch (e) {
-    if (hostErrorCode(e) === "not_found" || hostErrorCode(e) === "missing") return false;
+    if (isNotFound(e)) return false;
     throw e;
   }
   const path = readinessCopyPath(runId, at);

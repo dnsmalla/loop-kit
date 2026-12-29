@@ -8,7 +8,7 @@ import type { LoopFs } from "../store.ts";
 import { beforeLearnedWrite, createSelfImprovementFolder } from "../lessons.ts";
 import type { ImprovementChange } from "./change.ts";
 import type { ImproveRow, ImproveState } from "./panel-model.ts";
-import { hostErrorCode } from "../kit/host-error.ts";
+import { hostErrorCode, isNotFound } from "../kit/host-error.ts";
 
 export const CHANGES_FILE = "system/self-improvement/changes.jsonl";
 const MAX_FILE = 4_000_000;
@@ -52,7 +52,7 @@ export function changeLine(action: Exclude<ChangeAction, "outcome">, row: Pick<I
 export async function readChangeLog(fs: LoopFs): Promise<ChangeLine[]> {
   let read;
   try { read = await fs.read(CHANGES_FILE, MAX_FILE); } catch (e) {
-    if (hostErrorCode(e) === "missing" || hostErrorCode(e) === "not_found") return [];
+    if (isNotFound(e)) return [];
     throw e;
   }
   if (read.status !== "ok" || read.text === null) return [];
@@ -85,7 +85,7 @@ export async function appendChangeLines(fs: LoopFs, lines: readonly ChangeLine[]
       if (read.status !== "ok" || read.text === null || read.hash === null) throw new Error("system/self-improvement/changes.jsonl is not readable text; fix or remove it");
       text = read.text; hash = read.hash;
     } catch (e) {
-      if (hostErrorCode(e) !== "missing" && hostErrorCode(e) !== "not_found") throw e;
+      if (!isNotFound(e)) throw e;
     }
     let next = text === "" || text.endsWith("\n") ? text + add : `${text}\n${add}`;
     if (next.length > MAX_FILE) next = compactChangeLog(next);
