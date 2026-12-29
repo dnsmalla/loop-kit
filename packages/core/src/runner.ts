@@ -339,25 +339,37 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
   const budgetMs = config.wallClockBudgetSeconds === null ? null : Math.max(0, config.wallClockBudgetSeconds) * 1000;
   const expired = () => budgetMs !== null && activeMs() >= budgetMs;
   let spentUsd = 0;
+  /** The stages that ran in the round now open; null between two rounds. */
+  let round: StageOutcome[] | null = null;
+  const closeRound = (repair: LoopIterationOutcome["repair"] = null): void => {
+    if (round) iterations.push({ index: iterationsUsed, stages: round, repair });
+    round = null;
+  };
+  /** How the run ends without passing. A round still open is recorded first, so the history keeps every step that ran. */
+  const end = (statusSummary: string, extra: Partial<LoopRunOutcome> = {}): LoopRunOutcome => {
+    if (round && round.length > 0) closeRound();
+    return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary, ...extra };
+  };
   const haltedOutcome = (): LoopRunOutcome | null => {
     const reason = deps.halt?.();
     if (!reason) return null;
     // A call cut short by the run's cost limit ends like the limit reached between two stages: neither an error nor a block.
     const kind = reason.startsWith(COST_LIMIT_STOP) ? {} : deps.haltIsError?.() === true ? { errored: true } : { blocked: true };
-    return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: reason, ...kind };
+    return end(reason, kind);
   };
   const heldOutcome = async (): Promise<LoopRunOutcome | null> => {
     if (!deps.holdWhilePaused) return null;
     const result = await deps.holdWhilePaused(config.pauseTimeoutSeconds);
     if (result !== "timedOut") return null;
     deps.log("pause timed out without a resume; the run is aborted to release the loop");
-    return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "pause timed out without a resume; the run was aborted", cancelled: true };
+    return end("pause timed out without a resume; the run was aborted", { cancelled: true });
   };
   const ceilingOutcome = (stage: LoopStage): LoopRunOutcome | null => {
-    if (config.maxCostUsd === null || spentUsd < config.maxCostUsd) return null;
-    return { passed: false, iterationsUsed, stages: outcomes, iterations, failedStage: stage, statusSummary: `cost ceiling reached ($${spentUsd.toFixed(2)} of $${config.maxCostUsd})`, costUsd: spentUsd };
+    if (config.maxCostUsd === null || !(spentUsd >= config.maxCostUsd)) return null;
+    return end(`cost ceiling reached ($${spentUsd.toFixed(2)} of $${config.maxCostUsd})`, { failedStage: stage });
   };
-  const cancelledOutcome = (): LoopRunOutcome => ({ passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "run cancelled", cancelled: true });
+  const expiredOutcome = (): LoopRunOutcome => end("wall-clock budget reached");
+  const cancelledOutcome = (): LoopRunOutcome => end("run cancelled", { cancelled: true });
   // Records how one review episode ended. Anything but approval closes the step for the rest of the run.
   // `noChange`: a step that touched no files was never reviewed, so it records no outcome (the MR note and the board
   // would otherwise count it as a skipped review) and does not close the step.
@@ -386,7 +398,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     const haltAfterReview = haltedOutcome();
     if (haltAfterReview) return { end: haltAfterReview };
     if (deps.isCancelled?.()) return { end: cancelledOutcome() };
-    if (expired()) return { end: { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "wall-clock budget reached" } };
+    if (expired()) return { end: expiredOutcome() };
     return { result: review };
   };
   /**
@@ -424,7 +436,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (haltAfterFix) return haltAfterFix;
       if (deps.isCancelled?.()) return cancelledOutcome();
       // Reviews and repairs can loop for a long time; the wall-clock budget ends the run here as it does between stages.
-      if (expired()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "wall-clock budget reached" };
+      if (expired()) return expiredOutcome();
       if (!fix.ok) { await endStepReview(stage, "unresolved", attempts, review.findings, "repair did not complete"); return null; }
       // Same non-improving rule as a stage repair: findings that repeat across repairs mean the repair is not working.
       const signature = failureSignature("review", review.findings);
@@ -440,14 +452,15 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
   for (let iteration = 1; iteration <= clampIterations(config.maxIterations); iteration++) {
     const heldAtStart = await heldOutcome();
     if (heldAtStart) return heldAtStart;
-    if (deps.isCancelled?.()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "run cancelled", cancelled: true };
-    if (expired()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "wall-clock budget reached" };
+    if (deps.isCancelled?.()) return cancelledOutcome();
+    if (expired()) return expiredOutcome();
     const haltAtStart = haltedOutcome();
     if (haltAtStart) return haltAtStart;
     iterationsUsed = iteration;
     deps.log(`— iteration ${iteration} of ${clampIterations(config.maxIterations)} —`);
     deps.onProgress?.({ type: "iteration", iteration });
     const iterationOutcomes: StageOutcome[] = [];
+    round = iterationOutcomes;
     let failed: StageOutcome | null = null;
     let trigger: { group: LoopbackGroup; verify: LoopStage; source: "tests" | "review"; text: string; fromGate?: boolean } | null = null;
     type OwedChecks = { group: LoopbackGroup; writers: string[]; files: number };
@@ -493,8 +506,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (stageRan) await pauseBetween(deps, config.stageDelaySeconds);
       const heldAtStage = await heldOutcome();
       if (heldAtStage) return heldAtStage;
-      if (deps.isCancelled?.()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "run cancelled", cancelled: true };
-      if (expired()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "wall-clock budget reached" };
+      if (deps.isCancelled?.()) return cancelledOutcome();
+      if (expired()) return expiredOutcome();
       const haltAtStage = haltedOutcome();
       if (haltAtStage) return haltAtStage;
       deps.onProgress?.({ type: "stage-start", stage, index: stages.indexOf(stage) + 1, count: stages.length, iteration });
@@ -521,15 +534,14 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         const heldAfterBaseline = await heldOutcome();
         if (heldAfterBaseline) return heldAfterBaseline;
         if (deps.isCancelled?.()) return cancelledOutcome();
-        if (expired()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "wall-clock budget reached" };
+        if (expired()) return expiredOutcome();
         if (base && !base.ok) {
           const summary = base.summary ?? baselineSummary();
           deps.log(summary);
-          return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: base.stage, statusSummary: summary, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: base.reason ?? "baseline", findings: findingsText([{ round: iteration, source: "tests", text: headAndTail(base.output, 12_000) }]), stopped: true } };
+          return end(summary, { failedStage: base.stage, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: base.reason ?? "baseline", findings: findingsText([{ round: iteration, source: "tests", text: headAndTail(base.output, 12_000) }]), stopped: true } });
         }
-        if (config.maxCostUsd !== null && spentUsd >= config.maxCostUsd) {
-          return { passed: false, iterationsUsed, stages: outcomes, iterations, failedStage: stage, statusSummary: `cost ceiling reached ($${spentUsd.toFixed(2)} of $${config.maxCostUsd})`, costUsd: spentUsd };
-        }
+        const ceilingAfterBaseline = ceilingOutcome(stage);
+        if (ceilingAfterBaseline) return ceilingAfterBaseline;
       }
       const t0 = Date.now();
       if (deps.isCancelled?.()) return cancelledOutcome();
@@ -549,15 +561,13 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       // Plan found the work item needs no change: the run ends here as "nothing to do", with the finding.
       const finding = result.ok ? deps.planNoChange?.() ?? null : null;
       if (finding) {
-        iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
         // A Stop after Plan's finding must not let the caller comment on and close the issue.
         if (deps.isCancelled?.()) return cancelledOutcome();
         const first = cutCodePoints(finding.split(/\r?\n/, 1)[0]!, 120);
-        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: `nothing to do: ${first}`, planNoChange: finding };
+        return end(`nothing to do: ${first}`, { planNoChange: finding });
       }
       if (result.timedOut && stage.severity === "blocking") {
-        iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
-        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: stage, statusSummary: `${stage.name} timed out after ${result.timeoutSecs ?? "?"} s` };
+        return end(`${stage.name} timed out after ${result.timeoutSecs ?? "?"} s`, { failedStage: stage });
       }
       // A caller may end the run as passed right after a stage (the step driver: the agent skipped its step and wrote
       // nothing, so there is nothing for the remaining stages to check). The run stays ONE loop, so a step that does
@@ -569,7 +579,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
           const failedAgain = await payOwedChecks();
           if (failedAgain) { trigger = failedAgain; break; }
         }
-        iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+        closeRound();
         return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: typeof endNow === "string" ? endNow : `passed after ${iterationsUsed} iteration${plural(iterationsUsed)}`, ...(typeof endNow === "string" ? { noChange: true } : {}) };
       }
       if (result.ok) undoneWrites.delete(stage.id);
@@ -587,18 +597,18 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       // back in counts (its findings outlive that round), and only a review: a flaky test may still pass on a re-run.
       const sentBack = codeGroup ? lastRound.get(codeGroup.closerId) : undefined;
       if (result.ok && sentBack?.round === iteration - 1 && codeGroup?.codeStages.length === 1 && result.changedPaths?.length === 0) {
-        iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
         if (!sentBack.fromGate) await endStepReview(stage, "unresolved", groupAttempts.get(codeGroup.closerId) ?? 0, sentBack.text, "the fix round changed no files");
         const summary = noFixSummary(stage.name, iteration);
         deps.log(summary);
-        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: sentBack.verify, statusSummary: summary, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: "review", findings: findingsText(findings), stopped: true } };
+        return end(summary, { failedStage: sentBack.verify, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: "review", findings: findingsText(findings), stopped: true } });
       }
       // A passed last stage ends the run as passed, so the ceiling applies only when more has to run or this one failed.
       // A review still due after this stage (its group's Verify closer, or an in-place review) also has to run.
       const groupCloserId = codeGroup?.closerId ?? verifyGroup?.closerId;
       const reviewAfter = baseline !== undefined || (groupCloserId !== undefined && reviewDue.has(groupCloserId));
-      if (config.maxCostUsd !== null && spentUsd >= config.maxCostUsd && (!result.ok || stages.indexOf(stage) < stages.length - 1 || reviewAfter)) {
-        return { passed: false, iterationsUsed, stages: outcomes, iterations, failedStage: stage, statusSummary: `cost ceiling reached ($${spentUsd.toFixed(2)} of $${config.maxCostUsd})`, costUsd: spentUsd };
+      if (!result.ok || stages.indexOf(stage) < stages.length - 1 || reviewAfter) {
+        const ceilingAfterStage = ceilingOutcome(stage);
+        if (ceilingAfterStage) return ceilingAfterStage;
       }
       // Only a passed step is reviewed: a failed one goes through the stage's own repair path instead.
       if (result.ok && baseline !== undefined) {
@@ -669,13 +679,9 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (haltAfterStage) return haltAfterStage;
     }
     if (owed && !trigger && !failed) trigger = await payOwedChecks();
-    if (deps.isCancelled?.()) {
-      // Recorded first, like every other way out of a round, so the run's history keeps the steps that ran.
-      iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
-      return cancelledOutcome();
-    }
+    if (deps.isCancelled?.()) return cancelledOutcome();
     if (trigger) {
-      iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+      closeRound();
       const haltAfterRound = haltedOutcome();
       if (haltAfterRound) return haltAfterRound;
       if (deps.isCancelled?.()) return cancelledOutcome();
@@ -684,13 +690,13 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (trigger.source === "tests" && groupCodeChanged.get(trigger.group.closerId) === false) {
         const summary = unchangedSummary();
         deps.log(summary);
-        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: trigger.verify, statusSummary: summary, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: "nochange", findings: findingsText(findings.concat(entry)), stopped: true } };
+        return end(summary, { failedStage: trigger.verify, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: "nochange", findings: findingsText(findings.concat(entry)), stopped: true } });
       }
       const stuck = trigger.source === "tests" ? wroteNothing.get(trigger.group.closerId) : undefined;
       if (stuck !== undefined) {
         const summary = `${noFixSummary(code.name, iteration)}${stuckReason(stuck)}`;
         deps.log(summary);
-        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: trigger.verify, statusSummary: summary, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: "tests", findings: findingsText(findings.concat(entry)), stopped: true } };
+        return end(summary, { failedStage: trigger.verify, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: "tests", findings: findingsText(findings.concat(entry)), stopped: true } });
       }
       const signature = failureSignature(trigger.source, trigger.text);
       unchanged = signature === loopSignature ? unchanged + 1 : 1;
@@ -705,7 +711,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         if (trigger.source === "review") { try { await deps.recordFindings?.(code, entry); } catch (e) { deps.log(`could not record the round's findings: ${e instanceof Error ? e.message : String(e)}`); } }
         const summary = stoppedSummary(iteration, trigger.source, stoppedEarly);
         deps.log(summary);
-        return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: trigger.verify, statusSummary: summary, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: trigger.source, findings: findingsText(findings.concat(entry)), stopped: true } };
+        return end(summary, { failedStage: trigger.verify, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: trigger.source, findings: findingsText(findings.concat(entry)), stopped: true } });
       }
       const heldAfterRound = await heldOutcome();
       if (heldAfterRound) return heldAfterRound;
@@ -719,34 +725,32 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       continue;
     }
     if (!failed) {
-      iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+      closeRound();
       return { passed: true, iterationsUsed, stages: outcomes, iterations, failedStage: null, costUsd: spentUsd, statusSummary: [`passed after ${iterationsUsed} iteration${plural(iterationsUsed)}`, ...passNotes.values()].join("; ") };
     }
     // A halt raised by the blocking stage itself (its agent call wrote something it must not) ends the run before any repair.
     const haltAfterFailure = haltedOutcome();
-    if (haltAfterFailure) { iterations.push({ index: iteration, stages: iterationOutcomes, repair: null }); return haltAfterFailure; }
-    if (deps.isCancelled?.()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "run cancelled", cancelled: true };
+    if (haltAfterFailure) return haltAfterFailure;
+    if (deps.isCancelled?.()) return cancelledOutcome();
     const used = repairs.get(failed.stage.id) ?? 0;
     // Only an explicit false disables repair: an in-memory template stage carries no allowsRepair at all.
     // A snapshot fails on a missing, broken, oversized or empty graph or a host error: no edit to the project repairs it.
     const noRepair = failed.stage.allowsRepair === false ? "repair is disabled for this stage" : procOf(failed.stage) === "graph.snapshot" ? "an AI repair cannot fix the graph itself" : null;
     if (noRepair) {
-      iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
-      return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: failed.stage, statusSummary: `${failed.stage.name} failed; ${noRepair}` };
+      return end(`${failed.stage.name} failed; ${noRepair}`, { failedStage: failed.stage });
     }
     if (used >= Math.max(1, config.maxRepairsPerStage)) {
-      iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
-      return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: failed.stage, statusSummary: `${failed.stage.name} failed; repair budget exhausted${undoneNote(failed.stage.id)}` };
+      return end(`${failed.stage.name} failed; repair budget exhausted${undoneNote(failed.stage.id)}`, { failedStage: failed.stage });
     }
     // A repair on the last allowed iteration would never be verified, so it is not paid for: the run ends as max iterations.
     if (iteration >= clampIterations(config.maxIterations)) {
-      iterations.push({ index: iteration, stages: iterationOutcomes, repair: null });
+      closeRound();
       break;
     }
     // Pause holds before a repair attempt too, as it does between stages; Stop while paused ends the run here.
     const heldBeforeRepair = await heldOutcome();
     if (heldBeforeRepair) return heldBeforeRepair;
-    if (deps.isCancelled?.()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "run cancelled", cancelled: true };
+    if (deps.isCancelled?.()) return cancelledOutcome();
     deps.onProgress?.({ type: "repair", stage: failed.stage, attempt: used + 1 });
     deps.log(`↻ repairing ${failed.stage.name} (attempt ${used + 1} of ${Math.max(1, config.maxRepairsPerStage)})`);
     // The note goes to this one attempt only: it is taken out here, and re-set below only if this attempt is undone too.
@@ -754,14 +758,13 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     undoneWrites.delete(failed.stage.id);
     const repair = await deps.repair(failed.stage, failed.output, used + 1, undone === undefined ? undefined : { undone });
     spentUsd += repair.usage?.costUsd ?? 0;
-    if (config.maxCostUsd !== null && spentUsd >= config.maxCostUsd) {
-      return { passed: false, iterationsUsed, stages: outcomes, iterations, failedStage: failed.stage, statusSummary: `cost ceiling reached ($${spentUsd.toFixed(2)} of $${config.maxCostUsd})`, costUsd: spentUsd };
-    }
     repairs.set(failed.stage.id, used + 1);
-    iterations.push({ index: iteration, stages: iterationOutcomes, repair: { stageId: failed.stage.id, attempt: used + 1, ok: repair.ok } });
+    closeRound({ stageId: failed.stage.id, attempt: used + 1, ok: repair.ok });
+    const ceilingAfterRepair = ceilingOutcome(failed.stage);
+    if (ceilingAfterRepair) return ceilingAfterRepair;
     const haltAfterRepair = haltedOutcome();
     if (haltAfterRepair) return haltAfterRepair;
-    if (deps.isCancelled?.()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "run cancelled", cancelled: true };
+    if (deps.isCancelled?.()) return cancelledOutcome();
     // A repair whose protected edit was undone is not a halt: the attempt is spent (counted above) and the next one is
     // told what was undone. The stage's failure is not new information, so the no-improvement count is not advanced.
     if (repair.undoneWrites !== undefined) {
@@ -771,7 +774,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     }
     undoneWrites.delete(failed.stage.id);
     if (!repair.ok) {
-      return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: failed.stage, statusSummary: `${failed.stage.name} failed; repair did not complete` };
+      return end(`${failed.stage.name} failed; repair did not complete`, { failedStage: failed.stage });
     }
     const signature = failureSignature("tests", failed.output);
     if (signature === lastFailure) nonImproving += 1; else nonImproving = 1;
@@ -784,7 +787,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (isCheapDeterministic && iterationLeft && !cheapRecheckGranted.has(failed.stage.id)) {
         cheapRecheckGranted.add(failed.stage.id);
         if (deps.isCancelled?.()) return cancelledOutcome();
-        if (expired()) return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "wall-clock budget reached" };
+        if (expired()) return expiredOutcome();
         // The recheck is a direct, in-place call to the SAME stage only — no repair, no re-running earlier stages,
         // no agent call (testMap/codeGraph never carry one): that is what makes it actually free of real cost, even
         // though a large repo's graph/test-map recompute (testOp "map", or any codeGraph op) still takes real time.
@@ -803,11 +806,11 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         if (recheck.ok) continue;
         // Still broken on a fresh, free look: stop now with the same message a non-graced stage would get.
       }
-      return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: failed.stage, statusSummary: `${failed.stage.name} failed ${nonImproving} times without improvement` };
+      return end(`${failed.stage.name} failed ${nonImproving} times without improvement`, { failedStage: failed.stage });
     }
   }
   const last = outcomes[outcomes.length - 1] ?? null;
-  return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: last?.stage ?? null, statusSummary: `max iterations (${iterationsUsed}) reached${lastFailedStage ? undoneNote(lastFailedStage.id) : ""}` };
+  return end(`max iterations (${iterationsUsed}) reached${lastFailedStage ? undoneNote(lastFailedStage.id) : ""}`, { failedStage: last?.stage ?? null });
 }
 
 /**

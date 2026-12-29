@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: a run that ends in the middle of a round (Stop, a halt, the cost ceiling, the time budget, a pause that timed
+  out) keeps the steps of that round in its history. They were missing from the record's `iterations`.
 - Core: paused time never counts toward a run's wall-clock budget. After a pause longer than the budget, every later
   step got one second and failed, and a run of several passes or steps ended as "wall-clock budget reached".
 - Autotasks: the package's entry exports the run-output helpers too.

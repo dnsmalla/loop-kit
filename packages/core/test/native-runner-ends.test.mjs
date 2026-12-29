@@ -130,3 +130,23 @@ test("a Stop just after Plan's no-change finding ends the run as cancelled, not 
   assert.equal(out.cancelled, true);
   assert.equal(out.planNoChange, undefined);
 });
+
+test("a run that ends in the middle of a round keeps that round's steps in its history", async () => {
+  const ran = (out) => out.iterations.map((it) => [it.index, it.stages.map((o) => o.stage.name)]);
+  const two = [stage("a", "A"), stage("b", "B")];
+  const base = { async repair() { return { ok: true, output: "" }; }, log() {} };
+  let done = 0;
+  const count = async () => { done += 1; return { ok: true, output: "", usage: { costUsd: 1 } }; };
+  const stops = {
+    "Stop": [{}, { isCancelled: () => done > 0 }],
+    "a halt": [{}, { halt: () => (done > 0 ? "halted" : null) }],
+    "the cost ceiling": [{ maxCostUsd: 1 }, {}],
+    "a pause that timed out": [{}, { holdWhilePaused: async () => (done > 0 ? "timedOut" : "ok") }],
+  };
+  for (const [name, [config, deps]] of Object.entries(stops)) {
+    done = 0;
+    const out = await runNativeLoop(cfg(two, config), { ...base, runStage: count, ...deps });
+    assert.equal(out.passed, false, name);
+    assert.deepEqual(ran(out), [[1, ["A"]]], name);
+  }
+});
