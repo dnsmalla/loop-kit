@@ -38,7 +38,6 @@ import { postAgentRun, costOfAgentCall, skillResult } from "./stage-agent.ts";
 export { postAgentRun, agentCompleted } from "./stage-agent.ts";
 export { addendumSection, createdPytestInisWithoutCompetingConfig } from "./stage-repair.ts";
 
-
 export type { HostInvoke, CoreFetch, AgentRunReply, StageExecContext, HaltState } from "./stage-context.ts";
 export { isLostConnection, stopForLostLink } from "./stage-shell.ts";
 export { isLintFindingsRun, judgeLint } from "./stage-lint.ts";
@@ -49,7 +48,6 @@ export { scopeStructure } from "./stage-maps.ts";
 function factoryReportPath(s: LoopStage): string | null {
   return s.outputPath && s.outputPath.startsWith(".factory/") ? s.outputPath : null;
 }
-
 
 /** The reason of an expected failure, as testFixRoundNote asks for it, in any language. */
 const DEFECT_MARK = /(["'`])defect:\s*(.*?)\1/g;

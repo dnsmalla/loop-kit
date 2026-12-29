@@ -54,7 +54,6 @@ export function activeClaims(): readonly { commandId: string; projectRoot: strin
   return [...claims.values()].map((c) => ({ commandId: c.command.id, projectRoot: c.projectRoot, runIds: c.runIds }));
 }
 
-
 /** A claimable row from GET /bus/claimable, or null when it is malformed. */
 export function decodeClaimable(body: unknown): ClaimedCommand[] {
   const rows = isRecord(body) && Array.isArray(body.items) ? body.items : [];

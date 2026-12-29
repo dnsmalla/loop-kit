@@ -126,7 +126,6 @@ async function writeLessons(fs: LoopFs, text: string, expectedHash: string | nul
   }
 }
 
-
 /** The Primary loop, or the first loop when none is marked (the Mac's fallback). */
 export function primaryLoop(store: LoopProjectStore) {
   return store.loops.find((l) => l.isPrimary) ?? store.loops[0] ?? null;

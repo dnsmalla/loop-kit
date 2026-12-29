@@ -8,21 +8,13 @@ import { clampIterations, type LoopEngineConfig, type LoopStage } from "./model.
 import { PROCESS_BY_ID, procOf } from "./processes.ts";
 import { writeScopeFor } from "./factory.ts";
 import { effectiveReviewAfter } from "./review.ts";
-import { LOOPBACK_IDENTICAL_STOP, LOOPBACK_MAX_ROUNDS, LOOPBACK_STOPPED_CODE, failureSignature, findingsText, headAndTail, groupOfCode, groupOfVerify, loopbackGroups, stoppedSummary, unchangedSummary, baselineSummary, noFixSummary, stuckReason, type FindingsEntry, type LoopbackContext, type LoopbackGroup, type LoopbackSummary } from "./loopback.ts";
+import { LOOPBACK_IDENTICAL_STOP, LOOPBACK_MAX_ROUNDS, LOOPBACK_STOPPED_CODE, failureSignature, findingsText, headAndTail, groupOfCode, groupOfVerify, loopbackGroups, stoppedSummary, unchangedSummary, baselineSummary, noFixSummary, stuckReason, type FindingsEntry, type LoopbackContext, type LoopbackGroup } from "./loopback.ts";
 import { plural } from "./kit/format.ts";
+import type { StepReviewResult, StepReviewOutcome, RunnerDeps, LoopRunOutcome, StepSnapshot, StageOutcome, LoopIterationOutcome } from "./runner-types.ts";
+import { pauseClock, withBudgetTimeouts, pauseBetween } from "./run-budget.ts";
 
-/**
- * `undoneWrites` is set only on a repair whose edit to protected file(s) was reverted: the attempt counts as failed and
- * the run goes on, so the next attempt is told what was undone. Any other failed result ends or retries as before.
- */
-export interface StageRunResult { ok: boolean; output: string; durationMs?: number; usage?: { costUsd?: number }; undoneWrites?: string[]; /** Shell stages: the process exit code, and whether it timed out or was cancelled (the lint-red test reads them). */ exitCode?: number | null; timedOut?: boolean; /** The limit a timed-out stage ran under, in seconds. */ timeoutSecs?: number; cancelled?: boolean; /** Agent stages: the files the agent wrote, `.factory/` left out; absent when unknown. */ changedPaths?: string[]; /** Added to the summary of a run that passes, e.g. that a check had nothing to check. */ note?: string }
-
-/** What the working tree looked like before a reviewed step ran; the review diffs against it. */
-export interface StepSnapshot { tree: string }
-/** `noChange`: the step touched no files, so there was nothing to review; the runner records no review for it. */
-export interface StepReviewResult { verdict: "approve" | "changes" | "skipped"; findings: string; reason?: string; usage?: { costUsd?: number }; noChange?: boolean }
-/** One review episode for a step: it ends approved, unresolved (budget spent, or findings stopped changing), or skipped. */
-export interface StepReviewOutcome { stageId: string; stageName: string; verdict: "approve" | "unresolved" | "skipped"; attempts: number; findings: string; reason?: string }
+export type { StageRunResult, StepSnapshot, StepReviewResult, StepReviewOutcome, ProgressEvent, RunnerDeps, StageOutcome, LoopIterationOutcome, LoopRunOutcome } from "./runner-types.ts";
+export { waitUnlessCancelled, pauseClock, runBudget, pauseBetween, capByBudget } from "./run-budget.ts";
 
 /** The run-log line for one step review: its verdict, and on `changes` the finding headlines (at most five). */
 export function stepReviewLogLine(stageName: string, r: Pick<StepReviewResult, "verdict" | "findings" | "reason">): string {
@@ -41,156 +33,6 @@ export function runsOncePerRun(stage: LoopStage): boolean {
   if (p === "docs.write" && writeScopeFor(stage) !== "llm-doc") return stage.runOnce;
   return stage.runOnce || (p !== undefined && PROCESS_BY_ID[p].requires.runOnce === true);
 }
-export type ProgressEvent =
-  | { type: "iteration"; iteration: number }
-  | { type: "stage-start"; stage: LoopStage; index: number; count: number; iteration: number }
-  | { type: "stage-result"; stage: LoopStage; ok: boolean; iteration: number; durationMs: number; costUsd?: number }
-  | { type: "stage-skipped"; stage: LoopStage; index: number; count: number; iteration: number }
-  | { type: "repair"; stage: LoopStage; attempt: number }
-  | { type: "step-review"; stage: LoopStage; phase: "reviewing" | "fixing"; attempt: number }
-  | { type: "step-review-result"; stage: LoopStage; verdict: StepReviewOutcome["verdict"]; attempts: number }
-  | { type: "loopback"; stage: LoopStage; round: number; maxRounds: number; reason: "tests" | "review" }
-  | { type: "paused"; paused: boolean };
-export interface RunnerDeps {
-  /** Asked after each passed stage: true ends the run as passed without running the remaining stages; a string does too, as the run's summary. */
-  endAfter?(stage: LoopStage): Promise<boolean | string>;
-  /** Execute one stage once. `prior` is every outcome so far (including earlier iterations). Throws for an unsupported kind. */
-  runStage(stage: LoopStage, prior: readonly StageOutcome[], loopback?: LoopbackContext): Promise<StageRunResult>;
-  /** Persist one round's findings (.factory/FINDINGS.md) so the person can read every round; a Factory review also goes into the plan. */
-  recordFindings?(stage: LoopStage, entry: FindingsEntry): Promise<void>;
-  /** False when a group's head step gets no AI review of its own (a later, blocking review covers it). Defaults to true. */
-  reviewsGroup?(head: LoopStage): boolean;
-  /**
-   * Ask the repair agent to fix a failed stage. `attempt` is 1-based for this stage/run. `opts.review` marks a repair
-   * of AI step-review findings rather than of a failed stage, so the agent is told the step passed and what to fix.
-   * `opts.undone` lists the protected files an earlier attempt edited and that were reverted, so this one is told.
-   */
-  repair(stage: LoopStage, output: string, attempt: number, opts?: { review?: boolean; undone?: readonly string[] }): Promise<StageRunResult>;
-  /**
-   * Captures the tree before a reviewed stage runs. Null = no baseline is possible, so the step's diff cannot be
-   * isolated and its review is skipped (recorded, not a failure).
-   */
-  snapshotBefore?(stage: LoopStage): Promise<StepSnapshot | null>;
-  /** Reviews only the diff since `snapshot`. `attempt` is the 1-based review pass within this step's episode. */
-  reviewStep?(stage: LoopStage, snapshot: StepSnapshot, attempt: number): Promise<StepReviewResult>;
-  /** Records a step whose review ended unresolved, so the Review stage and the person see the open findings. */
-  noteUnresolvedReview?(stage: LoopStage, findings: string): Promise<void>;
-  log(line: string): void;
-  /** Asked between stages so Stop can end the run without starting the next stage. */
-  isCancelled?(): boolean;
-  /** A reason the run must end now, not cancelled: a violation that could not be reverted safely. Null = carry on. */
-  halt?(): string | null;
-  /** True when the current halt is an agent call that failed with nothing out of scope: the Mac's `.error`, not `blocked`. */
-  haltIsError?(): boolean;
-  /** Factory: the finding when the stage that just passed (Plan) answered no-change; the run then ends. Null otherwise. */
-  planNoChange?(): string | null;
-  /** A reason this stage is redundant and should not run (Human mode), or null to run it as usual. */
-  skipStage?(stage: LoopStage): Promise<string | null>;
-  /**
-   * Holds at a stage boundary while the user has paused the run. Resolves "ok" when resumed (or cancelled, which the
-   * next check reports) and "timedOut" when the pause outlasted `timeoutSeconds` (0 = no limit) without a resume.
-   */
-  holdWhilePaused?(timeoutSeconds: number): Promise<"ok" | "timedOut">;
-  /**
-   * Whether the run has changed any file of the project (not its own bookkeeping folders). Asked right after a code step
-   * passes, BEFORE Verify runs, so files the checks leave behind never count. A failed Verify after a code step that
-   * changed nothing stops the run at once instead of looping back. Null = cannot tell.
-   */
-  codeChanged?(): Promise<boolean | null>;
-  /**
-   * When a later step (no code step of its own group, e.g. Test gaps or Doc review) writes files after a passed Verify,
-   * run that Verify set again before going on, so "passed" means the final tree was checked. A failure goes back to the
-   * group's code step like any failed Verify.
-   */
-  reverifyAfterWrites?: boolean;
-  /**
-   * Runs a code group's Verify stages on the untouched tree, once per run, before the group's first code stage. Returns the
-   * first failure (the run then stops: the tests were red before any change), or null when they pass or cannot be run.
-   */
-  baselineCheck?(verifyStages: LoopStage[]): Promise<{ ok: boolean; stage: LoopStage; output: string; costUsd?: number; summary?: string; reason?: "protected" } | null>;
-  /**
-   * For a blocking gate that reads a review's verdict (Factory Review gate): the review's findings and the code stage to
-   * send them to, when the failure is the review asking for changes. A repair agent cannot make such a gate pass.
-   * Null = no loopback for this stage (the repair path applies).
-   */
-  gateLoopback?(stage: LoopStage): Promise<{ codeStageId: string; findings: string } | null>;
-  /** True: a step review asking for changes ends the run at once (left unresolved) instead of looping back. For a
-   *  test-only step whose tests already pass, a review round that turns them red would roll back working tests. */
-  reviewEndsRun?: boolean;
-  /** Typed run progress for the board; never parsed out of the log. */
-  onProgress?(event: ProgressEvent): void;
-  /** Waits `ms` (the stage pause). Default: a 100 ms-tick wait that ends early once `isCancelled` is true. */
-  sleep?(ms: number): Promise<void>;
-}
-
-/** Waits `ms` in 100 ms ticks, returning early once `isCancelled` is true so Stop is not held up by a pause. */
-export async function waitUnlessCancelled(ms: number, isCancelled?: () => boolean, halted?: () => string | null | undefined): Promise<void> {
-  for (let left = ms; left > 0 && !isCancelled?.() && !halted?.(); left -= 100) await new Promise((r) => setTimeout(r, Math.min(100, left)));
-}
-
-/** `deps` with every hold timed: `activeMs` is the time since this call without the paused time, which no wall-clock budget counts. */
-export function pauseClock(deps: RunnerDeps): { deps: RunnerDeps; activeMs(): number } {
-  const started = Date.now();
-  let pausedMs = 0;
-  const hold = deps.holdWhilePaused;
-  return {
-    activeMs: () => Date.now() - started - pausedMs,
-    deps: hold === undefined ? deps : {
-      ...deps,
-      holdWhilePaused: async (timeoutSeconds) => {
-        const since = Date.now();
-        try { return await hold(timeoutSeconds); } finally { pausedMs += Date.now() - since; }
-      },
-    },
-  };
-}
-
-/** The wall-clock budget and cost ceiling are per RUN: each sub-run gets only what is left of them. `activeMs` is the run's own clock. */
-export function runBudget(config: Pick<LoopEngineConfig, "wallClockBudgetSeconds" | "maxCostUsd">, activeMs: () => number) {
-  const remaining = (spent: number): { wallClockBudgetSeconds: number | null; maxCostUsd: number | null } => ({
-    wallClockBudgetSeconds: config.wallClockBudgetSeconds === null ? null : config.wallClockBudgetSeconds - activeMs() / 1000,
-    maxCostUsd: config.maxCostUsd === null ? null : config.maxCostUsd - spent,
-  });
-  const exhausted = (r: ReturnType<typeof remaining>): string | null =>
-    r.wallClockBudgetSeconds !== null && r.wallClockBudgetSeconds <= 0 ? "wall-clock budget reached"
-      : r.maxCostUsd !== null && r.maxCostUsd <= 0 ? "cost ceiling reached" : null;
-  return { remaining, exhausted };
-}
-
-/** The pause before the next stage or batch: none at 0, and none once the run is cancelled or halted. */
-export async function pauseBetween(deps: RunnerDeps, seconds: number): Promise<void> {
-  if (seconds <= 0 || deps.isCancelled?.() || deps.halt?.()) return;
-  await (deps.sleep ? deps.sleep(seconds * 1000) : waitUnlessCancelled(seconds * 1000, deps.isCancelled, deps.halt));
-}
-export interface StageOutcome { stage: LoopStage; ok: boolean; output: string; durationMs?: number; usage?: { costUsd?: number } }
-export interface LoopIterationOutcome { index: number; stages: StageOutcome[]; repair: { stageId: string; attempt: number; ok: boolean } | null }
-export interface LoopRunOutcome {
-  passed: boolean;
-  iterationsUsed: number;
-  stages: StageOutcome[];
-  iterations: LoopIterationOutcome[];
-  costUsd?: number;
-  /** The blocking stage that ended the run, when it failed. */
-  failedStage: LoopStage | null;
-  statusSummary: string;
-  cancelled?: boolean;
-  /** Ended by a halt (a violation that could not be reverted safely): the Mac's `blocked` status, not a give-up. */
-  blocked?: boolean;
-  /** Ended by a halt for an agent call that failed (timeout, dropped connection) without a violation: the Mac's `error`. */
-  errored?: boolean;
-  /** One entry per step review episode; set only when a step was reviewed or skipped. */
-  stepReviews?: StepReviewOutcome[];
-  /** Set when the run is held for a person's review. */
-  awaitingReview?: boolean;
-  /** Ended because the loopback rounds or a budget ran out without passing: the warning state, never shipped. */
-  stoppedAtLimit?: boolean;
-  /** Set only on a stopped run: it used up its loopback rounds, or a budget ended a run that has a Verify loopback. */
-  loopback?: LoopbackSummary;
-  /** Passed without changing anything, as endAfter decided (its summary says why): nothing to ship, hold or review. */
-  noChange?: boolean;
-  /** Ended by a Plan that found no change is needed: the finding (the run's "nothing to do" state, never shipped). */
-  planNoChange?: string;
-}
 
 /** Step-review state that outlives one iteration, so a closed step is not reviewed again later in the run. */
 interface StepReviewState {
@@ -203,43 +45,6 @@ interface StepReviewState {
   findings: FindingsEntry[];
   /** True when the loop has at least one code stage paired with a Verify, so a budget stop is a loopback stop. */
   hasGroups: boolean;
-}
-
-/** The longest an agent call may run in `defaultMs` terms, given a stage that `runNativeLoop` clamped to the remaining wall clock. */
-export function capByBudget(stage: LoopStage, defaultMs: number): number {
-  const left = (stage as { budgetLeftSeconds?: number }).budgetLeftSeconds;
-  return left === undefined ? defaultMs : Math.min(defaultMs, left * 1000);
-}
-
-/**
- * Each agent call must not outlast the run's wall-clock budget: the stage handed to `runStage`, `repair` and
- * `reviewStep` carries a timeout clamped to what is left, and `budgetLeftSeconds` for calls with their own default.
- */
-function withBudgetTimeouts(config: LoopEngineConfig, deps: RunnerDeps, activeMs: () => number): RunnerDeps {
-  if (config.wallClockBudgetSeconds === null && config.maxCostUsd === null) return deps;
-  // The run's spend so far, from every call's reported usage: the next agent call is capped at what is left.
-  let spent = 0;
-  const count = <T extends { usage?: { costUsd?: number } }>(r: T): T => { spent += r.usage?.costUsd ?? 0; return r; };
-  const clamp = (s: LoopStage): LoopStage => {
-    let out = s;
-    if (config.wallClockBudgetSeconds !== null) {
-      // Never past the budget: with little time left the call is cut short rather than given more (the runner stops
-      // before starting one once the budget is spent).
-      const left = Math.max(1, Math.floor(config.wallClockBudgetSeconds - activeMs() / 1000));
-      const own = s.timeoutSeconds ?? 1800;
-      out = { ...out, ...(left < own ? { timeoutSeconds: left } : {}), budgetLeftSeconds: left } as LoopStage;
-    }
-    // A call is never sent with nothing left (the runner stops at the ceiling). The core needs a positive cap, so a
-    // run with less than a cent left may still spend up to that cent: the most a run can go over its ceiling.
-    if (config.maxCostUsd !== null) out = { ...out, budgetLeftUsd: Math.max(0.01, config.maxCostUsd - spent) } as LoopStage;
-    return out;
-  };
-  return {
-    ...deps,
-    runStage: (s, prior, lb) => deps.runStage(clamp(s), prior, lb).then(count),
-    repair: (s, out, attempt, o) => deps.repair(clamp(s), out, attempt, o).then(count),
-    ...(deps.reviewStep ? { reviewStep: (s, snap, attempt) => deps.reviewStep!(clamp(s), snap, attempt).then(count) } : {}),
-  };
 }
 
 export async function runNativeLoop(config: LoopEngineConfig, rawDeps: RunnerDeps): Promise<LoopRunOutcome> {

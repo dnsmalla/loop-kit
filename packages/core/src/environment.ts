@@ -92,7 +92,6 @@ export async function detectTestCommand(fs: DetectFs, prefix = ""): Promise<{ co
   return { command: null, reason: "No test command could be detected from package.json, Package.swift, Python config, Makefile, go.mod or Cargo.toml." };
 }
 
-
 /** A command that checks the code's structure without running it: lint script, TypeScript, or Ruff. */
 export async function detectStructureCommand(fs: DetectFs, prefix = ""): Promise<{ command: string | null; reason: string }> {
   const path = (name: string) => (prefix ? `${prefix}/${name}` : name);

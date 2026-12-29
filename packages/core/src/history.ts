@@ -142,7 +142,6 @@ function indexLineHasId(line: string, id: string): boolean {
   try { return (JSON.parse(line) as { id?: unknown }).id === id; } catch { return false; }
 }
 
-
 /** The month bucket (`YYYY-MM`, local time) a run's record and index entry are filed under. */
 function runMonth(startedAt: string): string {
   const d = new Date(startedAt);
@@ -212,7 +211,6 @@ export interface FactoryRunFields {
   /** Set once Approve close ran: its run-log line and when. */
   issueClosed?: { line: string; at: string };
 }
-
 
 /** Tolerant read of the Factory fields: anything malformed reads as null, never as a wrong value. */
 export function decodeFactoryFields(record: Record<string, unknown> | null): FactoryRunFields {

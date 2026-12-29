@@ -56,7 +56,6 @@ export function writePending(storage: Pick<Storage, "setItem"> | undefined, all:
   try { storage?.setItem(PENDING_KEY, JSON.stringify(all.map(truncated))); } catch { /* per-viewer convenience; memory still holds the record */ }
 }
 
-
 // ---- loop runs in flight -----------------------------------------------------------------------------------------
 // A loop run lives only in this window's memory. Each one is noted here while it runs and removed when it ends, so a
 // note still present at the next launch is a run the app's quit cut short: it becomes a held "interrupted" record.

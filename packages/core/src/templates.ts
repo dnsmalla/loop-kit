@@ -220,7 +220,6 @@ export function repairDefaultLoop(loop: LoopDefinition, testCommand: string | nu
   return { ...loop, config: { ...loop.config, ...isolation, stages: stages.map((s, i) => ({ ...s, order: i })) } };
 }
 
-
 /** Apply the host's app-wide Loop defaults to a loop that is being added. Existing loops are never touched. */
 export function applyLoopDefaults(config: LoopEngineConfig, defaults: LoopDefaults | undefined): LoopEngineConfig {
   if (!defaults) return config;

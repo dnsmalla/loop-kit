@@ -58,7 +58,6 @@ export function parseStepsNeeded(plan: string): StepsNeeded {
   };
 }
 
-
 /** The finding when the plan's last non-empty line is exactly the no-change verdict, else null. */
 export function parseNoChange(plan: string): string | null {
   const lines = plan.split(/\r?\n/);

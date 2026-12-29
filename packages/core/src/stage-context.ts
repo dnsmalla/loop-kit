@@ -14,7 +14,6 @@ export type CoreFetch = Pick<CoreClient, "request">;
 /** The `/kb/loop/agent-run` answer fields the Loop reads. `structured`: the agent's validated final answer when the request carried an `outputSchema` (API 171). */
 export type AgentRunReply = AgentWrites & { reply?: string; ran?: boolean; unresolvedSkills?: string[]; resultSubtype?: string | null; usage?: { costUsd?: number }; structured?: unknown; structuredError?: string };
 
-
 export interface StageExecContext {
   /** Absolute root of the project the run started in. */
   projectRoot: string;

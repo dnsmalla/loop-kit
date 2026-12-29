@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Core: `run-manager.ts`, `runner.ts`, `factory.ts` and `factory-template.ts` keep their main job; types, budget, worktree
+  preparation, run records, progress, agent text, work items and the template parser are files of their own. Every export
+  stays where it was.
 - Core: `stage-exec.ts` (1300 lines) is split by what a stage does: shell runs, agent calls, repair, lint, run-checks,
   maps, the refactor batch and the run's notes. Its exports stay where they were.
 - Core: one `ensureDir`, one "not there" test (`isNotFound` in `kit/host-error`), one list of the loop's own files and one

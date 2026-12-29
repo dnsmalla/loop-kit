@@ -5,40 +5,39 @@
 import { changedSinceBase } from "./run-finish.ts";
 import { NO_CHANGE_STATUS } from "./no-change.ts";
 import type { FsApi } from "./types/fs.ts";
-import { persistEnsuredDefaults } from "./defaults-save.ts";
-import { detectProjectStructureCommand, detectProjectTestCommand, detectStructureCommand, detectTestCommand } from "./environment.ts";
-import { configFor, factoryRole, factoryVerifyProblem, isFactoryLoop, needsDecisionSummary, taskMarkdown, withDetectedStructure, withDetectedVerify, type RunMode } from "./factory.ts";
+import { detectStructureCommand, detectTestCommand } from "./environment.ts";
+import { configFor, factoryRole, factoryVerifyProblem, needsDecisionSummary, withDetectedStructure, withDetectedVerify, type RunMode } from "./factory.ts";
 import { missingSkillsRefusal } from "./required-skills.ts";
-import { TEMPLATE_FILE, applyTemplate, droppedMessage, formatFactoryTemplate, parseFactoryTemplate, readTemplateFile, sameLoop, templateFromLoop, templateProblemMessage, upgradeOldDefault, writeTemplateIfMissing, type FactoryTemplate } from "./factory-template.ts";
-import { appendRunRecord, iterationRecordsWithScores, setRunRecordIssueClosed, type LoopRunIndexEntry } from "./history.ts";
+import { appendRunRecord, setRunRecordIssueClosed } from "./history.ts";
 import { reviewModeOf } from "./review.ts";
-import { clampIterations, type LoopDefinition, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { copyReadiness } from "./readiness-copy.ts";
 import { LINK_LOST_SUMMARY, readPending, takeInterrupted, writePending, type PendingRecord } from "./pending-records.ts";
-import { LOOPBACK_STOPPED_CODE, loopbackRecord } from "./loopback.ts";
+import { LOOPBACK_STOPPED_CODE } from "./loopback.ts";
 import { runNativeLoop, runStatusCode, stepReviewNoteFor, type LoopRunOutcome, type ProgressEvent as RunProgressEvent } from "./runner.ts";
-import { autoShipKind, fileStats, holdsForHuman, type AutoShipKind } from "./ship-model.ts";
-import { postSignal, runSignalPayload } from "./improve/signals.ts";
+import { holdsForHuman, type AutoShipKind } from "./ship-model.ts";
 import { suggestRegressionChecks } from "./regression-proposals.ts";
 import { createModelTracker } from "./step-model.ts";
-import { runLoopRequest, type LoopManualShip, type LoopRunFinished, type LoopRunHost, type LoopRunRequest } from "./run-manager-loop.ts";
+import { runLoopRequest, type LoopManualShip, type LoopRunFinished, type LoopRunRequest } from "./run-manager-loop.ts";
 import { withBaselineFor } from "./loop-drivers.ts";
 import { createStageDeps } from "./stage-exec.ts";
-import type { CoreFetch, HostInvoke, StageExecContext } from "./stage-context.ts";
-import { isLostConnection } from "./stage-shell.ts";
-import { loadLoops, saveLoops } from "./store.ts";
-import { initialProjectStore } from "./templates.ts";
+import type { StageExecContext } from "./stage-context.ts";
 import { newRunId, repoPrefixFor } from "./worktree-run.ts";
 import { createRunLogWriter, runLogPath, type RunLogWriter } from "./run-log-file.ts";
-import { stepReviewRecords } from "./review.ts";
-import { countStepReviews, issueTarget, summarizeSteps, type StepReviewCounts } from "./issue-trail.ts";
+import { countStepReviews, issueTarget, summarizeSteps } from "./issue-trail.ts";
+import type { RunItem, RunManagerDeps, ManagedRun, LiveRun, Finished } from "./run-manager-types.ts";
+import { loadOrCreateFactoryLoop } from "./factory-loop-load.ts";
+import { clearMarker, writeMarker, factoryRunRecord, writeHeld } from "./run-record.ts";
+import { newProgress, applyProgress } from "./run-progress.ts";
+import { findWorktree, prepareWorktree, prepareEnvironment } from "./run-prepare.ts";
+
+export type { RunItem, LiveRun, RunManagerDeps } from "./run-manager-types.ts";
+export { loadOrCreateFactoryLoop } from "./factory-loop-load.ts";
+export { repoRelFor } from "./run-prepare.ts";
+export { projectGuardedFs } from "./project-fs.ts";
 
 export type { RunMode } from "./factory.ts";
 export type { LoopManualShip, LoopRunRequest } from "./run-manager-loop.ts";
 export { withBaselineFor };
-
-/** The work item fields a run needs. Task 4's WorkItemRecord is a superset. `loop` set = a non-Factory loop run (see `loopRunItem`). */
-export interface RunItem { key: string; source: "issue" | "spec" | "text"; id: string | null; title: string; body: string; repo: string | null; provider: "github" | "gitlab" | null; loop?: LoopRunRequest }
 
 /** The run item of a non-Factory loop: its key names the loop, so a loop's runs share one board card and one worktree. */
 export function loopRunItem(loop: { id: string; name: string }, request: Omit<LoopRunRequest, "loopId"> = {}): RunItem {
@@ -54,151 +53,10 @@ export function loopIdOfRun(r: { itemKey: string }): string | null { return isLo
 /** The runs the Factory board and its consumers care about: loop runs have no Factory card. */
 export function factoryRuns<T extends { itemKey: string }>(runs: readonly T[]): T[] { return runs.filter((r) => !isLoopRun(r)); }
 
-export interface LiveRun {
-  runId: string;
-  itemKey: string;
-  projectRoot: string;
-  mode: RunMode;
-  /** "paused" is set only while the run holds for its project (note below); B has no user pause action. */
-  state: "queued" | "running" | "paused";
-  startedAt: string | null;
-  /** "Waiting for its project" while held, else null. */
-  note: string | null;
-  /** A loop run's Pause was pressed: it holds at the next step boundary (state "paused" from then on). */
-  pauseRequested?: boolean;
-  log: string[];
-  /** Typed progress from the runner; null before the run starts. Elapsed is computed by the board from startedAt. */
-  progress: {
-    stageName: string | null;
-    stageIndex: number;
-    stageCount: number;
-    iteration: number;
-    /** The run's round budget, so the board can show "round N of M". */
-    maxIterations: number;
-    repairs: number;
-    stages: { id: string; name: string; state: "running" | "passed" | "failed" | "repaired" | "skipped" }[];
-    startedAt: string | null;
-    /** What the run does inside the current step while its AI review runs; null otherwise. */
-    substate: "reviewing" | "fixing review" | null;
-    /** The model the running agent step uses; null for shell steps, finished steps or unknown routing. Display only. */
-    model: string | null;
-  } | null;
-}
-
-export interface RunManagerDeps {
-  host: HostInvoke;
-  core: CoreFetch;
-  /** The file API a run uses for its project (the default refuses while another project is open). */
-  fsFor(projectRoot: string): FsApi;
-  /** The local clone folder (`code/<name>`) of an issue's repo, or null when it is not in Settings → Repositories. Optional: absent = no mapping. */
-  repoForSlug?(provider: "github" | "gitlab", slug: string, projectRoot: string): string | null;
-  /** The open project's saved Factory loop (the one `isFactoryLoop` accepts), or null. */
-  loadFactoryLoop(fs: FsApi): Promise<LoopDefinition | null>;
-  /** The host approval token for the loop's shell commands; null = the user declined. */
-  approve(loopId: string): Promise<string | null>;
-  /** What a non-Factory loop run needs beyond the deps above; absent = such runs refuse to start. */
-  loopRun?: LoopRunHost;
-  createStageDeps: typeof createStageDeps;
-  runLoop: typeof runNativeLoop;
-  appendRecord(fs: FsApi, entry: LoopRunIndexEntry, record: Record<string, unknown>): Promise<void>;
-  copyReadiness(fs: FsApi, runRootPrefix: string, runId: string, at: Date): Promise<boolean>;
-  activeProject(): string | null;
-  subscribeProject(listener: () => void): () => void;
-  storage?: Pick<Storage, "getItem" | "setItem">;
-  now(): Date;
-  rand(): number;
-  newId(): string;
-  /** A stage boundary: the Factory bus runner renews its lease from this, not only from the 60 s timer. */
-  onStage?(runId: string): void;
-  /** A stage finished (passed or failed): the Factory posts its step comment on the run's issue. */
-  onStageResult?(e: { runId: string; projectRoot: string; mode: RunMode; item: RunItem; stage: LoopStage; ok: boolean; iteration: number; runPrefix: string }): void;
-  /**
-   * Factory: comment Plan's no-change finding on the run's issue and close it (Auto at the run's end; Human on Approve
-   * close). `line` is the run-log line ("" when the work item is not an issue); `done` is false when the comment, or an
-   * allowed close, did not go through, so a held run stays held for another try.
-   */
-  closeNoChange?(e: { runId: string; projectRoot: string; item: RunItem; finding: string }): Promise<{ line: string; done: boolean }>;
-  /** The run's record was just written: the Factory opens its draft MR (or records why not). Returns a log line. */
-  autoShip?(e: { runId: string; projectRoot: string; mode: RunMode; item: RunItem; info: WorktreeInfo; entry: { id: string; startedAt: string }; statusCode: string; needsDecision: boolean; failedStage: LoopStage | null; runPrefix: string; /** The loop that ran, when it is not the Factory (names the MR text). */ processName?: string; /** The loop's previous MR, when its branch restarted after it merged. */ mergedMr?: string | null; /** Step reviews a person still has to look at (runner's stepReviewNote), shown at the top of the MR. */ stepReviewNote?: string; /** Set by Approve: the kind the run was held as, so the MR label matches it whatever the loop config says now. */ kind?: AutoShipKind }): Promise<string>;
-  /**
-   * A finished run's record was written (or held): the Factory bus runner reports it to the phone, and the issue trail
-   * posts the run summary. `steps`, `durationSeconds`, `costUsd` and `shipLine` (the autoShip log line,
-   * "" when none) describe the run for that summary.
-   */
-  onRunFinished?(info: { runId: string; itemKey: string; projectRoot: string; mode: RunMode; statusCode: string; statusSummary: string; item: RunItem; steps: { name: string; ok: boolean; attempts: number }[]; durationSeconds: number; costUsd: number | null; shipLine: string; stepReviews: StepReviewCounts | null; noChange?: boolean; /** The files the run changed; null when unknown. */ changedFiles?: string[] | null; branch?: string | null }): void;
-}
-
-/** The host's RunInfo (Phase A Task 4), camelCase on the wire. */
-interface WorktreeInfo { runId: string; project: string; repo: string; worktree: string; branch: string; baseCommit: string }
-interface ManagedRun { /** Non-Factory loop runs: the worktree id host calls carry (null = no worktree), undefined until the worktree is prepared. */ loopRunId?: string | null; live: LiveRun; item: RunItem; reuse: boolean; cancelled: boolean; abort: AbortController; /** Where the run marker was written; execute clears it when the run throws before a record exists. */ markerPath?: string; /** Set while the run holds for its project; cancelRun calls it. */ wake?: () => void; /** Mirrors the log to system/loop-runs/logs/<runId>.log once the worktree exists; execute flushes it before the run is dropped. */ logWriter?: RunLogWriter; /** A loop run's Pause: it holds at the next step boundary until resumed. */ userPaused?: boolean; /** Set when the manager is torn down, so a hold that ignores Cancel still ends. */ dropped?: boolean; /** Set when the run's project was closed while a step ran (its file calls then fail for that reason). */ leftProject?: boolean; /** Set when a host call lost the server link: the run ends Interrupted and keeps its marker (Resume). */ linkLost?: boolean }
-interface Finished { loop: LoopDefinition; info: WorktreeInfo; config: LoopEngineConfig; outcome: LoopRunOutcome }
-
 export const CONCURRENCY_KEY = "llmide.factory.concurrency";
 export const DEFAULT_CONCURRENCY = 2;
 const MAX_LOG_LINES = 500;
 const REQUIRED = ["host", "core", "fsFor", "approve", "activeProject", "subscribeProject"] as const;
-
-/** The project's Factory loop. It is a default loop: a project whose Loop page was never opened gets it (and loop.json) written here. */
-async function ensureFactoryLoop(fs: FsApi): Promise<LoopDefinition | null> {
-  let r = await loadLoops(fs);
-  if (r.kind === "corrupt") return null;
-  const env = await detectProjectTestCommand(fs).catch(() => null);
-  const command = env?.command ?? null;
-  // The install command matches the project's lockfile (npm ci / pnpm / yarn / npm install).
-  const setup = env?.setup ?? null;
-  if (r.kind === "missing") {
-    const store = initialProjectStore(command, undefined, setup);
-    r = { kind: "ok", store, hash: (await saveLoops(fs, store, null)).hash };
-  } else {
-    const ensured = await persistEnsuredDefaults(fs, r, command, undefined, setup);
-    // An unsaved Factory loop cannot be approved or run by the host, which reads loop.json.
-    if (ensured.error !== null) throw new Error(`The Factory loop could not be added to system/loop.json (${ensured.error}); the run did not start.`);
-    r = ensured.load;
-  }
-  if (r.kind !== "ok") return null;
-  const found = r.store.loops.find(isFactoryLoop) ?? null;
-  if (!found) return null;
-  // The project's template decides the steps. A project without one gets it written from its current loop (an
-  // unedited loop of the previous default moves to the current default).
-  const structure = (await detectProjectStructureCommand(fs).catch(() => null))?.command ?? null;
-  const file = await readTemplateFile(fs);
-  let template: FactoryTemplate;
-  if (file.kind === "ok") {
-    if (!file.parse.ok) throw new Error(templateProblemMessage(file.parse.errors));
-    template = file.parse.template;
-  } else {
-    const migrated = templateFromLoop(withDetectedVerify(found, command).loop);
-    template = upgradeOldDefault(migrated.template) ?? migrated.template;
-    await writeTemplateIfMissing(fs, template);
-    // Nothing is dropped silently: this run stops once so the person sees what changed; the next run uses the file.
-    if (migrated.dropped.length > 0) throw new Error(droppedMessage(migrated.dropped));
-    const check = parseFactoryTemplate(formatFactoryTemplate(template));
-    if (!check.ok) throw new Error(templateProblemMessage(check.errors));
-  }
-  const templated = applyTemplate(found, template, command, structure);
-  const fromTemplate = !sameLoop(templated, found);
-  // An existing Factory loop saved before detection existed can have an empty Verify command. Fill it once,
-  // persist it, and let the run continue instead of sending the user to the Loop page.
-  const verified = withDetectedVerify(templated, command);
-  const repaired = withDetectedStructure(verified.loop, structure);
-  if (!fromTemplate && !verified.changed && !repaired.changed) return repaired.loop;
-  const store = { ...r.store, loops: r.store.loops.map((l) => (l.id === repaired.loop.id ? repaired.loop : l)) };
-  try {
-    await saveLoops(fs, store, r.hash);
-  } catch (e) {
-    // The host approves and runs loop.json, so template steps that could not be saved must not run as the old ones.
-    if (fromTemplate) throw new Error(`system/loop.json could not be updated from ${TEMPLATE_FILE} (${e instanceof Error ? e.message : String(e)}); the run did not start.`);
-  }
-  return repaired.loop;
-}
-
-let ensuring: Promise<unknown> = Promise.resolve();
-/** `ensureFactoryLoop`, one call at a time: runs that start together would each add the loop and the later write would conflict. */
-export function loadOrCreateFactoryLoop(fs: FsApi): Promise<LoopDefinition | null> {
-  const next = ensuring.then(() => ensureFactoryLoop(fs));
-  ensuring = next.catch(() => undefined);
-  return next;
-}
 
 const PURE_DEFAULTS: Partial<RunManagerDeps> = {
   loadFactoryLoop: loadOrCreateFactoryLoop,
@@ -538,17 +396,6 @@ export function setRunPaused(runId: string, paused: boolean): void {
   emit();
 }
 
-async function writeMarker(fs: FsApi, path: string, text: string, force = false): Promise<boolean> {
-  if (typeof fs.write !== "function") return false;
-  try { await fs.write(path, text, { expected_hash: null, ...(force ? { force: true } : {}) }); return true; } catch { return false; }
-}
-
-/** Never throws; false = the marker may still exist (the remove was refused or failed). */
-async function clearMarker(fs: FsApi, path: string): Promise<boolean> {
-  if (typeof fs.remove !== "function") return true;
-  try { await fs.remove(path); return true; } catch { return false; }
-}
-
 /** The marker of a run that threw, cleared now when its project is open, else remembered until it is. */
 async function clearOrHoldMarker(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Promise<void> {
   const path = run.markerPath;
@@ -645,43 +492,6 @@ async function executeFactoryRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, 
 
 const USER_PAUSE_NOTE = "Paused";
 
-/** The typed progress of a run about to start its steps. */
-function newProgress(config: { stages: readonly LoopStage[]; maxIterations: number }, startedAt: string | null): NonNullable<LiveRun["progress"]> {
-  return { stageName: null, stageIndex: 0, stageCount: config.stages.filter((s) => s.enabled).length, iteration: 0, maxIterations: clampIterations(config.maxIterations), repairs: 0, stages: [], startedAt, substate: null, model: null };
-}
-
-/** One runner event folded into a run's typed progress (the Factory and every other loop share it). */
-function applyProgress(progress: NonNullable<LiveRun["progress"]>, e: RunProgressEvent): void {
-  if (e.type === "iteration") progress.iteration = e.iteration;
-  else if (e.type === "stage-start") {
-    progress.stageName = e.stage.name; progress.stageIndex = e.index; progress.stageCount = e.count; progress.iteration = e.iteration;
-    // A new step starts with no review in progress, so a sub-state from the previous step cannot carry over.
-    progress.substate = null;
-    const row = progress.stages.find((r) => r.id === e.stage.id);
-    if (row) row.state = "running"; else progress.stages.push({ id: e.stage.id, name: e.stage.name, state: "running" });
-  } else if (e.type === "stage-result") {
-    const row = progress.stages.find((r) => r.id === e.stage.id);
-    if (row) row.state = e.ok ? "passed" : "failed";
-  } else if (e.type === "stage-skipped") {
-    progress.stageName = e.stage.name; progress.stageIndex = e.index; progress.stageCount = e.count; progress.iteration = e.iteration;
-    const row = progress.stages.find((r) => r.id === e.stage.id);
-    if (row) row.state = "skipped"; else progress.stages.push({ id: e.stage.id, name: e.stage.name, state: "skipped" });
-  } else if (e.type === "step-review") {
-    progress.substate = e.phase === "fixing" ? "fixing review" : "reviewing";
-  } else if (e.type === "step-review-result") {
-    progress.substate = null;
-  } else if (e.type === "loopback") {
-    // The run goes back to the code step, so the check that failed must not keep showing as running or reviewing.
-    const row = progress.stages.find((r) => r.id === e.stage.id);
-    if (row) row.state = "failed";
-    progress.substate = null;
-  } else if (e.type === "repair") {
-    progress.repairs += 1;
-    const row = progress.stages.find((r) => r.id === e.stage.id);
-    if (row && row.state !== "passed") row.state = "repaired";
-  }
-}
-
 /** A non-Factory loop run: the Loop page's steps (run-manager-loop.ts). It writes its own record; a thrown error is the run's failure. */
 async function executeLoopRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, request: LoopRunRequest): Promise<void> {
   let notice: string | null = null;
@@ -762,7 +572,7 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   if (run.cancelled) { log("Run cancelled before it started."); return null; }
   // A resumed or continued run keeps its run id, so a Stop left from its last run would still stop it (loop_run_begin).
   if (run.reuse) await d.host("loop_run_begin", { runId: run.live.runId });
-  const info = run.reuse ? await findWorktree(d, run.live.runId) : await prepareWorktree(d, run);
+  const info = run.reuse ? await findWorktree(d, run.live.runId) : await prepareWorktree(d, run, (line) => appendLog(run, line));
   if (!info) { fail(run, `The worktree of run ${run.live.runId} no longer exists; the run did not start.`); return null; }
   run.logWriter = createRunLogWriter(fs, runLogPath(run.live.runId), run.live.log);
   // A refusal before the first step removes the worktree this run just cut (a Factory run id is new each run, so only a
@@ -846,30 +656,6 @@ async function runInWorktree(d: RunManagerDeps, run: ManagedRun, fs: FsApi): Pro
   return { loop, info, config, outcome: stopped ? { ...outcome, stoppedAtLimit: true } : outcome };
 }
 
-/** What the host's `loop_env_prepare` answers (loop_env_cache.rs). */
-interface EnvPrepare { status: "none" | "present" | "restored" | "built" | "failed"; message: string; key: string | null; output: string | null }
-
-/**
- * Makes the loop's cached environment (`config.envCache`) ready in the run's worktree before its first step: copied from
- * the cache, or built once by the approved setup command. Returns a reason to stop the run, else null. A loop with no
- * envCache never reaches the host.
- */
-async function prepareEnvironment(d: RunManagerDeps, runId: string, loop: { id: string; config: { envCache?: unknown } }, token: string, log: (line: string) => void, markLinkLost: () => void): Promise<string | null> {
-  if (!loop.config.envCache) return null;
-  log("Preparing the environment (the first run for these requirements installs it; later runs reuse it)...");
-  let r: EnvPrepare | null;
-  try {
-    r = await d.host<EnvPrepare | null>("loop_env_prepare", { loopId: loop.id, runId, approvalToken: token, timeoutSecs: 1800 });
-  } catch (e) {
-    if (isLostConnection(e)) { markLinkLost(); return LINK_LOST_SUMMARY; }
-    return `The environment could not be prepared: ${e instanceof Error ? e.message : String(e)}.`;
-  }
-  if (!r || r.status === "none") return null;
-  log(r.message);
-  if (r.output && r.status !== "restored") log(r.output);
-  return r.status === "failed" ? r.message : null;
-}
-
 /** Runs whose Approve is shipping right now. */
 const shippingHeld = new Set<string>();
 
@@ -918,109 +704,9 @@ export async function closeHeldRun(projectRoot: string, item: RunItem, facts: { 
   }
 }
 
-/** The worktree of an earlier run (Resume, continue, sendBack), or null when it was removed. */
-async function findWorktree(d: RunManagerDeps, runId: string): Promise<WorktreeInfo | null> {
-  const list = await d.host<WorktreeInfo[]>("loop_worktree_list").catch(() => null);
-  const rows = Array.isArray(list) ? list : [];
-  return rows.find((r) => r?.runId === runId) ?? null;
-}
-
-/**
- * The provider's newest base commit for an issue's run, or null to stay on the local one. The local clone may be behind,
- * and a run cut from it opens an MR that already conflicts. The core fetches (the host's git has no credentials) and
- * proves the repository through the run's own worktree, so the worktree must exist first.
- */
-async function newestBase(d: RunManagerDeps, run: ManagedRun, info: WorktreeInfo): Promise<string | null> {
-  const { provider, repo } = run.item;
-  if (provider === null || !repo) return null;
-  try {
-    const base = await d.host<string | null>("loop_repo_branch", { runId: info.runId });
-    if (!base) return null;
-    const r = await d.core.request<{ base?: unknown; commit?: unknown }>("/kb/loop/sync-base", { method: "POST", body: { worktree: info.worktree, branch: info.branch, provider, repo, base }, timeoutMs: 90_000 });
-    if (typeof r?.commit !== "string" || typeof r.base !== "string") throw new Error("no answer");
-    return r.commit === info.baseCommit ? null : r.base;
-  } catch {
-    appendLog(run, "The newest base branch could not be fetched, so this run starts from your local copy of it; its MR may conflict.");
-    return null;
-  }
-}
-
-/** Cuts a new worktree for the run: the mapped clone for an issue, else the work root. Logs the base commit. */
-async function prepareWorktree(d: RunManagerDeps, run: ManagedRun): Promise<WorktreeInfo> {
-  const workRoot = await d.host<string>("loop_work_root").catch(() => null);
-  const { provider, repo } = run.item;
-  let repoRel: string;
-  if (provider !== null && repo) {
-    // An issue's clone is chosen in Settings → Repositories; a repo that is not mapped must not fall back to the work root.
-    const mapped = d.repoForSlug?.(provider, repo, run.live.projectRoot) ?? null;
-    if (mapped === null) throw new Error(`The repository ${repo} is not in Settings → Repositories with a clone folder inside this project, so the run did not start.`);
-    repoRel = mapped;
-  } else {
-    repoRel = repoRelFor(repo, run.live.projectRoot, workRoot);
-  }
-  const task = taskMarkdown({ source: run.item.source, id: run.item.id, title: run.item.title, body: run.item.body, repo: run.item.repo });
-  const cut = (base: string | null) => d.host<WorktreeInfo>("loop_worktree_prepare", { repoRel, runId: run.live.runId, base, task });
-  let info = await cut(null);
-  const newest = await newestBase(d, run, info);
-  if (newest !== null && !run.cancelled) {
-    await d.host("loop_worktree_remove", { runId: run.live.runId });
-    info = await cut(newest);
-  }
-  appendLog(run, `started from ${info.baseCommit.slice(0, 7)}`);
-  return info;
-}
-
-/** A project-relative repo ("" or code/<name>) as loop_worktree_prepare takes it; anything else falls back to the work root. */
-export function repoRelFor(repo: string | null, projectRoot: string, workRoot: string | null): string {
-  if (repo !== null && /^(code\/(?!\.\.?$)[A-Za-z0-9._-]+)?$/.test(repo)) return repo;
-  return workRoot ? repoPrefixFor(projectRoot, workRoot) : "";
-}
-
-/** The `awaiting` record fact of a held run: what the run would have shipped as, so Approve can ship it that way. */
-function awaitingFact(o: LoopRunOutcome, mode: RunMode): { awaiting?: { held: "success" | "failed"; kind: AutoShipKind; failedStage: string | null; stepReviewNote?: string } } {
-  if (!o.awaitingReview) return {};
-  const held = o.passed ? "success" : "failed";
-  const kind = autoShipKind({ mode, statusCode: held, needsDecision: false, failedRole: o.failedStage ? factoryRole(o.failedStage) : null });
-  // Stored so Approve opens the MR with the same step-review warning the automatic finish would have written.
-  const reviewNote = stepReviewNoteFor(o);
-  return kind ? { awaiting: { held, kind, failedStage: o.failedStage?.name ?? null, ...(reviewNote ? { stepReviewNote: reviewNote } : {}) } } : {};
-}
-
 async function saveRecord(d: RunManagerDeps, run: ManagedRun, fs: FsApi, f: Finished, started: Date): Promise<{ id: string; startedAt: string } | null> {
-  const { live, item } = run;
-  const ended = d.now();
-  const changedPaths = await d.host<string[]>("loop_changed_paths", { runId: live.runId }).catch(() => [] as string[]);
-  const diff = await d.host<{ text?: unknown; files?: unknown; truncated?: unknown; patchId?: unknown; additions?: unknown; deletions?: unknown } | null>("loop_worktree_diff", { runId: live.runId }).catch(() => null);
-  const diffSummary = {
-    files: Array.isArray(diff?.files) ? diff.files.filter((p): p is string => typeof p === "string") : [],
-    truncated: diff?.truncated === true,
-    patchId: typeof diff?.patchId === "string" ? diff.patchId : null,
-    additions: typeof diff?.additions === "number" ? diff.additions : null,
-    deletions: typeof diff?.deletions === "number" ? diff.deletions : null,
-    stats: typeof diff?.text === "string" ? fileStats(diff.text) : [],
-  };
-  // factoryRunId + factoryMode: the Factory board finds a card's last run through these two fields in BOTH the month
-  // index line and the record.
-  const entry: LoopRunIndexEntry & { factoryRunId: string; factoryMode: RunMode } = { id: d.newId(), loopId: f.loop.id, loopName: f.loop.name, startedAt: started.toISOString(), durationSeconds: (ended.getTime() - started.getTime()) / 1000, iterationsUsed: f.outcome.iterationsUsed, statusCode: runStatusCode(f.outcome), statusSummary: f.outcome.statusSummary, trigger: "manual", factoryRunId: live.runId, factoryMode: live.mode };
-  const stages = f.outcome.stages.map((o) => ({ stageName: o.stage.name, severity: o.stage.severity, costUsd: o.usage?.costUsd ?? null, run: { exitCode: o.ok ? 0 : 1, stdout: o.output, stderr: "", timedOut: false, durationMs: o.durationMs ?? 0 } }));
-  const record = {
-    ...entry, endedAt: ended.toISOString(), gitRoot: f.info.worktree, config: f.config, changedPaths, summaryPath: null, stages, ...stepReviewRecords(f.outcome.stepReviews), ...loopbackRecord(f.outcome.loopback),
-    iterations: iterationRecordsWithScores(f.outcome.iterations),
-    workItem: { source: item.source, id: item.id, title: item.title },
-    worktree: { runId: live.runId, branch: f.info.branch, baseCommit: f.info.baseCommit, repo: f.info.repo },
-    ...awaitingFact(f.outcome, live.mode),
-    ...(f.outcome.planNoChange && f.outcome.awaitingReview ? { awaitingClose: { finding: f.outcome.planNoChange } } : {}),
-    ship: null, needsDecision: needsDecisionSummary(f.outcome), diffSummary, ...(f.outcome.noChange ? { noChange: true } : {}), costUsd: f.outcome.costUsd ?? stages.reduce((n, st) => n + (st.costUsd ?? 0), 0),
-  };
-  const copy = live.mode === "full" || live.mode === "intakeOnly";
-  const prefix = repoPrefixFor(live.projectRoot, f.info.worktree);
-  const held: PendingRecord = {
-    projectRoot: live.projectRoot, entry, record,
-    copy: copy ? { prefix, runId: live.runId, endedAt: ended.toISOString() } : null,
-    // Cleared by the same write as the record, so flushPending also clears the marker when the project is reopened.
-    // An interrupted run keeps its marker, as a quit does: the board then offers Resume. "" means no marker write.
-    marker: run.linkLost === true ? "" : `${prefix}/.factory/RUN.json`,
-  };
+  const { live } = run;
+  const held = await factoryRunRecord(d, run, f, started);
   if (d.activeProject() === live.projectRoot) {
     try { await writeHeld(d, fs, held); } catch (e) {
       // Held like a closed project's record, so the next launch or project change retries it and auto-resume does not replay the run.
@@ -1028,7 +714,7 @@ async function saveRecord(d: RunManagerDeps, run: ManagedRun, fs: FsApi, f: Fini
       throw e;
     }
     await suggestRegressionChecks(fs, f.loop.name, f.outcome, repoPrefixFor(live.projectRoot, f.info.repo), (line) => appendLog(run, line));
-    return { id: entry.id, startedAt: entry.startedAt };
+    return { id: held.entry.id, startedAt: held.entry.startedAt };
   }
   appendLog(run, "The run's project is not open; its record is saved when you open it again.");
   holdRecord(d, fs, held, 0);
@@ -1122,20 +808,6 @@ function noteFlushFailure(root: string, id: string, e: unknown): void {
   if (n < MAX_RECORD_ATTEMPTS) scheduleRetry(root);
 }
 
-async function writeHeld(d: RunManagerDeps, fs: FsApi, held: PendingRecord): Promise<void> {
-  if (held.markerOnly) {
-    // A throw keeps the entry stored for the next flush.
-    if (held.marker && !(await clearMarker(fs, held.marker))) throw new Error("the run marker could not be removed");
-    return;
-  }
-  await d.appendRecord(fs, held.entry, held.record);
-  // Fire-and-forget and fail-open: the core also counts a repeated run_finished for the same run once.
-  void postSignal(d.core, { projectRoot: held.projectRoot, loopId: held.entry.loopId, kind: "run_finished", runId: held.entry.id, payload: () => runSignalPayload(held.entry, held.record) });
-  if (held.copy) await d.copyReadiness(fs, held.copy.prefix, held.copy.runId, new Date(held.copy.endedAt));
-  // An interrupted loop run has no marker file ("").
-  if (held.marker) await clearMarker(fs, held.marker);
-}
-
 /**
  * The runner's `holdWhilePaused`: at a stage boundary a loop run whose Pause was pressed holds until Resume, and a run whose
  * project is not the open one holds ("paused") until that project is open again or the run is cancelled (cancelRun calls
@@ -1225,20 +897,4 @@ async function flushPending(projectRoot: string): Promise<void> {
     // The board shows a held run as "Record pending" until now.
     emit();
   }
-}
-
-/** The file API for one project: every call refuses (code no_project) while another project is open. */
-export function projectGuardedFs(fs: FsApi, projectRoot: string, activeProject: () => string | null): FsApi {
-  return new Proxy(fs, {
-    get(target, prop, receiver) {
-      const value: unknown = Reflect.get(target, prop, receiver);
-      if (typeof value !== "function") return value;
-      return (...args: unknown[]) => {
-        if (activeProject() !== projectRoot) {
-          return Promise.reject(Object.assign(new Error(`the run's project (${projectRoot}) is not the open project`), { code: "no_project" }));
-        }
-        return (value as (...a: unknown[]) => unknown).apply(target, args);
-      };
-    },
-  });
 }
