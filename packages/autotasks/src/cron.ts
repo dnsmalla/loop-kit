@@ -34,14 +34,19 @@ export function validateCron(expr: string): boolean {
   return fields.every((f, i) => fieldOk(f, RANGES[i][0], RANGES[i][1]));
 }
 
+const isPlainNumber = (field: string): boolean => /^\d+$/.test(field);
+
+/** Names the common schedules only: a list, a step or a range in the time, or a day or month rule, is a "Custom schedule". */
 export function describeCron(expr: string): string {
-  const f = expr.trim().split(/\s+/);
-  if (f.length !== 5 || !validateCron(expr)) return "Invalid cron expression";
-  if (expr.trim() === "* * * * *") return "Every minute";
-  if (f[0] === "0" && f[1] === "*") return "Every hour";
-  if (f[0] === "0" && f[1] !== "*" && f[2] === "*" && f[3] === "*" && f[4] === "*") return `Every day at ${f[1].padStart(2, "0")}:00`;
-  if (f[2] === "*" && f[3] === "*" && f[4] === "1-5" && f[0] !== "*" && f[1] !== "*") return `Weekdays at ${f[1].padStart(2, "0")}:${f[0].padStart(2, "0")}`;
-  return "Custom schedule";
+  if (!validateCron(expr)) return "Invalid cron expression";
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = expr.trim().split(/\s+/);
+  if (dayOfMonth !== "*" || month !== "*") return "Custom schedule";
+  if (dayOfWeek === "*" && hour === "*" && minute === "*") return "Every minute";
+  if (dayOfWeek === "*" && hour === "*" && minute === "0") return "Every hour";
+  if (!isPlainNumber(minute) || !isPlainNumber(hour)) return "Custom schedule";
+  const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
+  if (dayOfWeek === "*") return `Every day at ${time}`;
+  return dayOfWeek === "1-5" ? `Weekdays at ${time}` : "Custom schedule";
 }
 
 /** Vixie-style five-field match. Supports star, star-slash-step, a-b, a-b/step, lists and exact numbers. When both day fields are

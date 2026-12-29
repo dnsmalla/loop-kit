@@ -36,3 +36,12 @@ test("cronMatches handles steps, ranges, lists and the day OR rule", () => {
   assert.equal(c.cronMatches("30 9 1 * 1", t), true); // dom OR dow
   assert.equal(c.cronMatches("31 9 * * *", t), false);
 });
+
+test("only a plain time is named; a list, a step, a range or a day rule is never read as one", () => {
+  const texts = {
+    "* * * * *": "Every minute", "30 9 * * *": "Every day at 09:30", "0 0 * * *": "Every day at 00:00", "5 18 * * 1-5": "Weekdays at 18:05",
+    "0 * * * 1": "Custom schedule", "0 1,2 * * *": "Custom schedule", "0 */2 * * *": "Custom schedule",
+    "*/5 9 * * 1-5": "Custom schedule", "0 9 1 * *": "Custom schedule", "0 9 * * 0": "Custom schedule", "0 25 * * *": "Invalid cron expression",
+  };
+  for (const [expr, text] of Object.entries(texts)) assert.equal(c.describeCron(expr), text, expr);
+});

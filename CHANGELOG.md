@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Autotasks: a schedule is described only when its time is one plain time. `0 * * * 1` was shown as "Every hour" and
+  `*/5 9 * * 1-5` as "Weekdays at 09:*/5"; `30 9 * * *` now reads "Every day at 09:30".
 - Autotasks: a busy project no longer pushes the custom-task history of every other project out of the list. Each
   project keeps its newest 50 runs and the others together 150, as was meant.
 - Core: a project's run history no longer grows for ever. When the month's index drops its oldest run, that run's record
