@@ -12,14 +12,17 @@ export const CI_HOOK_PROTECTED_GLOBS = [
   ".pre-commit-config.yaml", "**/.pre-commit-config.yaml",
 ];
 
-/** Test files and test folders: what a test writer may create, and what it may not change once it exists. */
-/** Test files recognised by name. Only these may be created by a test-writing stage without being judged. */
+/**
+ * Test files recognised by name. Only these may be created by a test-writing stage without being judged.
+ * Plain globs, no `{a,b}`: the app's lint commit keeps the same list and reads only the star forms.
+ */
 export const TEST_NAME_GLOBS = [
-  "**/*Tests.swift", "**/*Test.swift", "**/*.test.mjs", "**/*.test.ts", "**/*.test.js", "**/*.test.tsx",
-  "**/*_test.go", "**/test_*.py", "**/*_test.py", "**/*.spec.ts", "**/*.spec.js",
+  "**/*Tests.swift", "**/*Test.swift", "**/*_test.go", "**/test_*.py", "**/*_test.py",
+  "**/*.test.js", "**/*.test.jsx", "**/*.test.mjs", "**/*.test.cjs", "**/*.test.ts", "**/*.test.tsx", "**/*.test.mts", "**/*.test.cts",
+  "**/*.spec.js", "**/*.spec.jsx", "**/*.spec.mjs", "**/*.spec.cjs", "**/*.spec.ts", "**/*.spec.tsx", "**/*.spec.mts", "**/*.spec.cts",
 ];
 
-/** Everything in a test folder, which also holds harness files (conftest.py, helpers) that change how tests run. */
+/** Test files and test folders: what a test writer may create, and what it may not change once it exists. A folder also holds harness files (conftest.py, helpers) that change how tests run. */
 export const TEST_FILE_GLOBS = [
   "**/Tests/**", "**/tests/**", "**/test/**", "**/__tests__/**",
   ...TEST_NAME_GLOBS,

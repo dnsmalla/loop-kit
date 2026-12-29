@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Core: `*.spec.tsx`, `*.test.jsx`, `*.spec.mjs` and the other JavaScript and TypeScript test names count as test files.
+  An agent could change such a test beside its source to make the suite pass, and the test map listed it as a source
+  without tests.
 - Core: a run that ends in the middle of a round (Stop, a halt, the cost ceiling, the time budget, a pause that timed
   out) keeps the steps of that round in its history. They were missing from the record's `iterations`.
 - Core: paused time never counts toward a run's wall-clock budget. After a pause longer than the budget, every later

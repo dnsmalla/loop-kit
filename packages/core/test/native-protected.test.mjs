@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isProtectedPath, matchesAnyGlob, protectedPaths, isCiHookPath, isLintFixerBlockedPath, scopeMatches, sensitiveChangedFiles } from "../src/protected.ts";
+import { isProtectedPath, isTestFileName, matchesAnyGlob, protectedPaths, isCiHookPath, isLintFixerBlockedPath, scopeMatches, sensitiveChangedFiles } from "../src/protected.ts";
 
 test("protected paths cover tests, build config and Loop state", () => {
   assert.equal(isProtectedPath("Tests/A.swift"), true);
@@ -127,4 +127,13 @@ test("matchesAnyGlob honours a ! exemption the same way isProtectedPath does", (
   assert.equal(matchesAnyGlob("src/gen/a.ts", globs), false, "exempted");
   assert.equal(matchesAnyGlob("src/a.ts", globs), true);
   assert.equal(isProtectedPath("src/gen/a.ts", globs), false);
+});
+
+test("every JavaScript and TypeScript test name is a test file, wherever it lies", () => {
+  for (const kind of ["test", "spec"]) for (const ext of ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"]) {
+    const path = `src/ui/Button.${kind}.${ext}`;
+    assert.equal(isTestFileName(path), true, path);
+    assert.equal(isProtectedPath(path), true, path);
+  }
+  for (const path of ["src/latest.tsx", "src/spec.ts", "src/inspect.jsx"]) assert.equal(isProtectedPath(path), false, path);
 });
