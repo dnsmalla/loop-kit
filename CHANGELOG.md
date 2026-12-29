@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Autotasks: a busy project no longer pushes the custom-task history of every other project out of the list. Each
+  project keeps its newest 50 runs and the others together 150, as was meant.
 - Core: a project's run history no longer grows for ever. When the month's index drops its oldest run, that run's record
   goes to the Trash too, and so do the code maps of a loop's older runs once their worktree is gone. Deleting a run also
   removes its maps.
