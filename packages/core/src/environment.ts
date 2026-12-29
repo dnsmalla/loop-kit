@@ -1,7 +1,7 @@
 // Project environment checks used by the Loop template/environment cards. This slice only DETECTS a test command
 // from the project's manifest; it never runs a command. Running is a separate approval-gated host feature.
 import type { FsApi } from "./types/fs.ts";
-import { hostErrorCode } from "./kit/host-error.ts";
+import { isNotFound } from "./kit/host-error.ts";
 
 export type DetectFs = Pick<FsApi, "read"> & Partial<Pick<FsApi, "list">>;
 export const DETECTED_TEST = "<detected-test-command>";
@@ -10,10 +10,6 @@ export const DETECTED_STRUCTURE = "<detected-structure-command>";
 
 // Only "no such file" means absent. A read that fails for any other reason (permissions, I/O) must throw, because
 // treating it as absent makes the Loop report "no test command" for a project that has one.
-const NOT_FOUND_CODES = new Set(["not_found", "missing", "ENOENT"]);
-
-/** True when a host error says the file or folder does not exist. */
-export const isNotFound = (e: unknown): boolean => NOT_FOUND_CODES.has(hostErrorCode(e));
 
 async function exists(fs: DetectFs, path: string, limit = 200_000): Promise<boolean> {
   try {

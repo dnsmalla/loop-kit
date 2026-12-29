@@ -2,7 +2,9 @@
 // map, so a whole-repository run is divided at plan time and executed one step at a time (test-steps.ts). The agent only
 // marks its own step done or skipped; statuses, IDs and the agent's reason lines survive every regeneration.
 import { DEFAULT_MAX_FILE_LINES } from "./codegraph.ts";
-import { SKIP, ensureDir, type TestMap, type TestMapFs, type TestPlanInfo, type TestStructure } from "./testmap.ts";
+import { SKIP, type TestMap, type TestMapFs, type TestPlanInfo, type TestStructure } from "./testmap.ts";
+import { ensureDir } from "./kit/host-error.ts";
+import { parentOf } from "./kit/paths.ts";
 import { sha256Hex } from "./kit/sha256.ts";
 import { TEST_PLAN_PATH, isTestFileName, isTestPath } from "./protected.ts";
 
@@ -350,7 +352,7 @@ export async function writeTestPlan(fs: TestMapFs, repoPrefix: string, map: Test
     break;
   }
   const merged = mergeTestPlan(await readText(fs, at(TEST_PLAN_PATH)), map, structure, await readText(fs, at(TEST_PLAN_DONE_PATH)), moveFinished, limit, goal, present, taken);
-  await ensureDir(fs, at(TEST_PLAN_PATH).split("/").slice(0, -1).join("/"));
+  await ensureDir(fs, parentOf(at(TEST_PLAN_PATH)));
   await fs.write(at(TEST_PLAN_PATH), merged.plan, { expected_hash: null, force: true });
   if (merged.done !== null) await fs.write(at(TEST_PLAN_DONE_PATH), merged.done, { expected_hash: null, force: true });
   return merged.info;

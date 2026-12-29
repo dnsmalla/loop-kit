@@ -8,8 +8,7 @@ import { checkWrites } from "./protected.ts";
 import type { HaltState, StageExecContext } from "./stage-exec.ts";
 import { changedPathArgs } from "./worktree-run.ts";
 
-/** The agent call's timeout plus this transport grace is what the core request may take (its default is 30 s). */
-export const AGENT_TRANSPORT_GRACE_MS = 60_000;
+export { AGENT_TRANSPORT_GRACE_MS } from "./agent-call.ts";
 
 /** Paths with uncommitted changes before an agent call. `null` = the snapshot failed, so nothing may be reverted. */
 export async function dirtyBefore(ctx: StageExecContext): Promise<Set<string> | null> {

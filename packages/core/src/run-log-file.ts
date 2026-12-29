@@ -3,7 +3,7 @@
 // `.factory/` is rebuilt for each run and never part of an MR, and the project's own `system/` survives a Discard.
 // Fail-open: a write error never reaches the run.
 import type { FsApi } from "./types/fs.ts";
-import { ensureDir } from "./testmap.ts";
+import { ensureDir } from "./kit/host-error.ts";
 
 /** Only the tail is kept: the newest lines are the ones that explain how a run ended. */
 export const RUN_LOG_MAX_BYTES = 256 * 1024;

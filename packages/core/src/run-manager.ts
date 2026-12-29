@@ -110,13 +110,13 @@ export interface RunManagerDeps {
   onStage?(runId: string): void;
   /** A stage finished (passed or failed): the Factory posts its step comment on the run's issue. */
   onStageResult?(e: { runId: string; projectRoot: string; mode: RunMode; item: RunItem; stage: LoopStage; ok: boolean; iteration: number; runPrefix: string }): void;
-  /** The run's record was just written: the Factory opens its draft MR (or records why not). Returns a log line. */
   /**
    * Factory: comment Plan's no-change finding on the run's issue and close it (Auto at the run's end; Human on Approve
    * close). `line` is the run-log line ("" when the work item is not an issue); `done` is false when the comment, or an
    * allowed close, did not go through, so a held run stays held for another try.
    */
   closeNoChange?(e: { runId: string; projectRoot: string; item: RunItem; finding: string }): Promise<{ line: string; done: boolean }>;
+  /** The run's record was just written: the Factory opens its draft MR (or records why not). Returns a log line. */
   autoShip?(e: { runId: string; projectRoot: string; mode: RunMode; item: RunItem; info: WorktreeInfo; entry: { id: string; startedAt: string }; statusCode: string; needsDecision: boolean; failedStage: LoopStage | null; runPrefix: string; /** The loop that ran, when it is not the Factory (names the MR text). */ processName?: string; /** The loop's previous MR, when its branch restarted after it merged. */ mergedMr?: string | null; /** Step reviews a person still has to look at (runner's stepReviewNote), shown at the top of the MR. */ stepReviewNote?: string; /** Set by Approve: the kind the run was held as, so the MR label matches it whatever the loop config says now. */ kind?: AutoShipKind }): Promise<string>;
   /**
    * A finished run's record was written (or held): the Factory bus runner reports it to the phone, and the issue trail
@@ -400,7 +400,6 @@ export function subscribe(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** A one-line notice for the Factory board (e.g. a background MR restart), shown once like a start refusal. */
 /** Sets the note a live run's card shows (e.g. "Continuing automatically…"); a run that is gone is ignored. */
 export function setRunNote(runId: string, note: string | null): void {
   const run = runs.get(runId);
@@ -409,6 +408,7 @@ export function setRunNote(runId: string, note: string | null): void {
   emit();
 }
 
+/** A one-line notice for the Factory board (e.g. a background MR restart), shown once like a start refusal. */
 export function postRunNotice(message: string): void {
   lastNotice = message;
   emit();
@@ -1044,22 +1044,9 @@ function holdRecord(d: RunManagerDeps, fs: FsApi, held: PendingRecord, attempts:
   scheduleRetry(root);
 }
 
-/** One parse of the pending-records store, filtered to `projectRoot`: shared by heldRunIds/stuckRunIds/heldAndStuckRunIds
- * so a caller needing more than one of them does not re-parse localStorage for each. */
-function pendingForProject(projectRoot: string): PendingRecord[] {
-  return readPending(storage()).filter((p) => p.projectRoot === projectRoot);
-}
-
-/** Run ids whose record (or marker clear) is waiting to be written in this project: the board shows them as "Record pending". */
 /** Held runs whose record failed every try: the board offers "Retry record" for them. */
 export function stuckRunIds(projectRoot: string): ReadonlySet<string> {
-  const ids = new Set<string>();
-  for (const p of pendingForProject(projectRoot)) {
-    if ((p.attempts ?? 0) < MAX_RECORD_ATTEMPTS) continue;
-    const runId = (p.record.worktree as { runId?: unknown } | undefined)?.runId;
-    if (typeof runId === "string") ids.add(runId);
-  }
-  return ids;
+  return heldAndStuckRunIds(projectRoot).stuck;
 }
 
 /** The "Retry record" action: one more try now, for every record held in this project. */
@@ -1085,15 +1072,9 @@ export function dropHeldRecords(projectRoot: string, runIds: readonly string[]):
   emit();
 }
 
+/** Run ids whose record (or marker clear) is waiting to be written in this project: the board shows them as "Record pending". */
 export function heldRunIds(projectRoot: string): ReadonlySet<string> {
-  const ids = new Set<string>();
-  for (const m of pending.get(projectRoot) ?? []) if (m.runId) ids.add(m.runId);
-  for (const p of pendingForProject(projectRoot)) {
-    const fromRecord = (p.record.worktree as { runId?: unknown } | undefined)?.runId;
-    if (typeof fromRecord === "string") ids.add(fromRecord);
-    if (p.entry.id.startsWith("marker:")) ids.add(p.entry.id.slice("marker:".length));
-  }
-  return ids;
+  return heldAndStuckRunIds(projectRoot).held;
 }
 
 /** `heldRunIds` + `stuckRunIds` from one parse of localStorage: the board's run-log listener fires up to 20x/s while a
@@ -1102,7 +1083,7 @@ export function heldAndStuckRunIds(projectRoot: string): { held: ReadonlySet<str
   const held = new Set<string>();
   const stuck = new Set<string>();
   for (const m of pending.get(projectRoot) ?? []) if (m.runId) held.add(m.runId);
-  for (const p of pendingForProject(projectRoot)) {
+  for (const p of readPending(storage()).filter((r) => r.projectRoot === projectRoot)) {
     const fromRecord = (p.record.worktree as { runId?: unknown } | undefined)?.runId;
     if (typeof fromRecord === "string") {
       held.add(fromRecord);

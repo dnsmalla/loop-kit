@@ -6,6 +6,11 @@ export function hostErrorCode(e: unknown): string {
   return isRecord(e) && typeof e.code === "string" ? e.code : "";
 }
 
+const NOT_FOUND_CODES: ReadonlySet<string> = new Set(["not_found", "missing", "ENOENT"]);
+
+/** True when the host says the file or folder is not there: nothing to read or remove, which is not a failure. */
+export const isNotFound = (e: unknown): boolean => NOT_FOUND_CODES.has(hostErrorCode(e));
+
 /** A table entry is fixed text, or a function of the host's own (trimmed) message. */
 export type HostErrorTable = Readonly<Record<string, string | ((message: string) => string)>>;
 

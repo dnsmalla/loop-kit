@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: one `ensureDir`, one "not there" test (`isNotFound` in `kit/host-error`), one list of the loop's own files and one
+  agent-call grace time, which the Auto Tasks package now reads from the core.
 - Core: how a run ended is kept for at most 200 runs. Runs that no phone command had started were never dropped.
 - Core: a project with a `go.mod` or a `Cargo.toml` gets `go test ./...` or `cargo test` as its test command. The test
   map already knew them, but a new loop said that no test command was found.

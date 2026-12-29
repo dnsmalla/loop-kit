@@ -4,6 +4,9 @@
 import { hostErrorCode } from "./kit/host-error.ts";
 import { wasDirtyBefore } from "./protected.ts";
 
+/** The agent call's timeout plus this transport grace is what the core request may take, so the core's own 504 (with the run's spend) arrives. */
+export const AGENT_TRANSPORT_GRACE_MS = 60_000;
+
 /** What a call cut short by the run's own cost limit says (the core's code COST_LIMIT): the limit, not a failure. */
 export const COST_LIMIT_STOP = "cost ceiling reached during this step";
 

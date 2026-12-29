@@ -1,6 +1,6 @@
 // Run one custom Auto Task through the same core agent endpoint the built-in tasks use. Kept free of React so the
 // page and the shell-level scheduler share exactly one path.
-import { guardedAgentCall, type AgentWrites } from "@dnsmalla/loop-kit-core/agent-call";
+import { AGENT_TRANSPORT_GRACE_MS, guardedAgentCall, type AgentWrites } from "@dnsmalla/loop-kit-core/agent-call";
 import { readOnlyCheck } from "./read-only.ts";
 import { agentRunSucceeded } from "@dnsmalla/loop-kit-core/agent-run";
 import { customTaskMessage, type CustomAutoTask } from "./custom.ts";
@@ -10,9 +10,6 @@ import { decideRun, resolvePath } from "./usage.ts";
 export type CustomAgentReply = AgentWrites & { reply?: string; ran?: boolean; unresolvedSkills?: string[]; resultSubtype?: string };
 
 const AGENT_TIMEOUT_MS = 30 * 60 * 1000;
-// The client waits this much longer than the core's limit, so the core's own 504 (with the run's spend) arrives. Same
-// grace as the Loop's agent calls (loop-kit core stage-guard.ts AGENT_TRANSPORT_GRACE_MS, not exported to this package).
-const AGENT_TRANSPORT_GRACE_MS = 60_000;
 /** The file names one note lists before "and N more", so the note never crowds the reason out of the summary. */
 const NAMED_FILES = 5;
 

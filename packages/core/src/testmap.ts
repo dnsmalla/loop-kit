@@ -1,7 +1,8 @@
 // TestMap `structure` operation: detect where a repo's tests live and write the Mac's TEST-STRUCTURE.md/.json.
 // This slice covers SwiftPM, Node, pytest, Go and Cargo at package depth 0–2. `map` and `ledger` are separate,
 // larger operations and are refused rather than approximated.
-import { hostErrorCode } from "./kit/host-error.ts";
+import { ensureDir } from "./kit/host-error.ts";
+import { parentOf } from "./kit/paths.ts";
 import type { FsApi } from "./types/fs.ts";
 import { pathInside } from "./input-path.ts";
 import { isTestFileName, isTestPath } from "./protected.ts";
@@ -105,17 +106,12 @@ function renderMarkdown(s: TestStructure): string {
   return lines.join("\n") + "\n";
 }
 
-export async function ensureDir(fs: TestMapFs, dir: string): Promise<void> {
-  let at = "";
-  for (const seg of dir.split("/")) { at = at ? `${at}/${seg}` : seg; try { await fs.create(at, "dir"); } catch (e) { if (typeof e === "object" && e !== null && hostErrorCode(e) !== "exists") throw e; } }
-}
-
 export async function writeTestStructure(fs: TestMapFs, repoPrefix: string, s: TestStructure): Promise<{ md: string; json: string }> {
   const prefix = repoPrefix ? `${repoPrefix}/` : "";
   const md = `${prefix}llm-doc/loop/test/TEST-STRUCTURE.md`;
   const json = `${prefix}system/loop/test/TEST-STRUCTURE.json`;
-  await ensureDir(fs, md.split("/").slice(0, -1).join("/"));
-  await ensureDir(fs, json.split("/").slice(0, -1).join("/"));
+  await ensureDir(fs, parentOf(md));
+  await ensureDir(fs, parentOf(json));
   await fs.write(md, renderMarkdown(s), { expected_hash: null, force: true });
   await fs.write(json, JSON.stringify(s, null, 2) + "\n", { expected_hash: null, force: true });
   return { md, json };
@@ -281,8 +277,8 @@ export async function writeTestMap(fs: TestMapFs, repoPrefix: string, m: TestMap
   const prefix = repoPrefix ? `${repoPrefix}/` : "";
   const md = `${prefix}llm-doc/loop/test/TEST-MAP.md`;
   const json = `${prefix}system/loop/test/TEST-MAP.json`;
-  await ensureDir(fs, md.split("/").slice(0, -1).join("/"));
-  await ensureDir(fs, json.split("/").slice(0, -1).join("/"));
+  await ensureDir(fs, parentOf(md));
+  await ensureDir(fs, parentOf(json));
   await fs.write(md, renderTestMap(m, plan), { expected_hash: null, force: true });
   await fs.write(json, JSON.stringify(m, null, 2) + "\n", { expected_hash: null, force: true });
   return { md, json };
@@ -341,6 +337,6 @@ export async function readLedger(fs: TestMapFs, path: string): Promise<TestLedge
 }
 
 export async function writeLedger(fs: TestMapFs, path: string, ledger: TestLedger): Promise<void> {
-  await ensureDir(fs, path.split("/").slice(0, -1).join("/"));
+  await ensureDir(fs, parentOf(path));
   await fs.write(path, JSON.stringify(ledger, null, 2) + "\n", { expected_hash: null, force: true });
 }

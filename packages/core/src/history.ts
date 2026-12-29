@@ -4,9 +4,11 @@
 import type { FsApi } from "./types/fs.ts";
 import type { LoopIterationOutcome } from "./runner.ts";
 import { recordStepReviewNote } from "./worktree-run.ts";
-import { ensureDir, parseTestResults } from "./testmap.ts";
+import { parseTestResults } from "./testmap.ts";
 import { isRecord } from "./kit/decode.ts";
-import { hostErrorCode } from "./kit/host-error.ts";
+import { ensureDir, hostErrorCode, isNotFound } from "./kit/host-error.ts";
+
+export { isNotFound as isMissing };
 
 export interface LoopRunIndexEntry {
   id: string;
@@ -66,11 +68,10 @@ export async function readRecentRuns(fs: HistoryFs, limit = 20): Promise<LoopRun
   return out;
 }
 
-
-/** Appends one run record/index entry under `system/loop-runs/` (month-bucketed, like the Mac journal). */
 /** The journal is newest-first in the UI and written by appending; keep the last 200 entries like the Mac. */
 export const MAX_RUN_RECORDS = 200;
 
+/** Appends one run record/index entry under `system/loop-runs/` (month-bucketed, like the Mac journal). */
 export async function appendRunRecord(fs: WriteHistoryFs, entry: LoopRunIndexEntry, record: Record<string, unknown>): Promise<void> {
   const d = new Date(entry.startedAt);
   const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -90,7 +91,7 @@ export async function appendRunRecord(fs: WriteHistoryFs, entry: LoopRunIndexEnt
       prior = r.text; hash = r.hash;
     } catch (e) {
       // Only a missing index is a new one; any other failure would surface later as a misleading "already exists".
-      if (!isMissing(e)) throw e;
+      if (!isNotFound(e)) throw e;
     }
     if (prior.split("\n").some((l) => indexLineHasId(l, entry.id))) return;
     const lines = (prior + JSON.stringify(entry) + "\n").split("\n").filter((l) => l.trim() !== "");
@@ -125,7 +126,7 @@ async function removeOldRunFiles(fs: WriteHistoryFs, dropped: readonly string[],
     const graph = isSafeRunId(r.id) ? runGraphFolder(await loadRunRecord(fs, r.id, r.startedAt)) : null;
     // A redo works in the same worktree, so the older run's folder can be this run's own.
     if (!graph || graph === runGraphFolder(record)) continue;
-    const worktreeGone = await fs.list(graph.replace("loop-runs", "loop-worktrees").replace(/\/graph$/, "")).then(() => false, isMissing);
+    const worktreeGone = await fs.list(graph.replace("loop-runs", "loop-worktrees").replace(/\/graph$/, "")).then(() => false, isNotFound);
     if (worktreeGone) await remove(graph);
   }
 }
@@ -306,7 +307,7 @@ async function removeIndexLine(fs: Pick<FsApi, "read" | "write">, path: string, 
       text = r.text;
       hash = r.hash;
     } catch (e) {
-      if (isMissing(e)) return false;
+      if (isNotFound(e)) return false;
       throw e;
     }
     const lines = text.split("\n");
@@ -326,18 +327,13 @@ async function removeIndexLine(fs: Pick<FsApi, "read" | "write">, path: string, 
   }
 }
 
-/** A host error that says the path is not there: nothing to read or remove, which is not a failure. */
-export function isMissing(e: unknown): boolean {
-  return ["not_found", "missing"].includes(hostErrorCode(e));
-}
-
 /** Removes a path and records it in `out`; a path that is already gone is skipped, any other failure throws. */
 async function removeIfPresent(fs: Pick<FsApi, "remove">, path: string, out: string[]): Promise<void> {
   try {
     await fs.remove(path);
     out.push(path);
   } catch (e) {
-    if (!isMissing(e)) throw e;
+    if (!isNotFound(e)) throw e;
   }
 }
 

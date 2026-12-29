@@ -1,6 +1,7 @@
 // The "Everything" work mode: one run repeats the loop's stages as passes until a pass changes nothing real. Each pass
 // is a plain runNativeLoop with only what is left of the run's wall-clock budget and cost ceiling. A pass that did not
 // pass, was stopped, held for review or blocked ends the run at once; earlier passes' stages stay in the record.
+import { isBookkeeping } from "./loopback.ts";
 import { isSetupStage } from "./loop-setup.ts";
 import { maxPassesOf, type LoopEngineConfig } from "./model.ts";
 import { pauseBetween, pauseClock, runBudget, runNativeLoop, stepReviewNote, type LoopRunOutcome, type RunnerDeps, type StepReviewOutcome } from "./runner.ts";
@@ -13,17 +14,12 @@ export interface AllPassesOpts {
   log(line: string): void;
 }
 
-// The loop's own bookkeeping: its ledgers and run notes change on every pass and are not work. The same folders the
-// host leaves out of a run's diff (EXCLUDES in loop_worktree.rs); a loop's output under llm-doc/loop/docs or
-// llm-doc/loop/plan is work.
-const BOOKKEEPING = ["system/loop", "system/loop-runs", "system/loop-worktrees", "llm-doc/loop/test", "llm-doc/loop/runs", "llm-doc/regression", ".factory/"];
+// A run without a worktree finds the run records and the other runs' worktrees in its own tree.
+const RUN_FOLDERS = /^(?:\.\/)?system\/loop-(?:runs|worktrees)(?:\/|$)/;
 
-/** True when at least one path lies outside the loop's bookkeeping folders. */
+/** True when a path is work: not the loop's ledgers and run notes, which change on every pass. A loop's output under llm-doc/loop/docs or llm-doc/loop/plan is work. */
 export function hasRealProgress(paths: readonly string[]): boolean {
-  return paths.some((p) => {
-    const rel = p.replace(/^\.\//, "");
-    return !BOOKKEEPING.some((b) => rel === b.replace(/\/$/, "") || rel.startsWith(b.endsWith("/") ? b : `${b}/`));
-  });
+  return paths.some((p) => !isBookkeeping(p) && !RUN_FOLDERS.test(p));
 }
 
 export async function runAllPasses(config: LoopEngineConfig, rawDeps: RunnerDeps, opts: AllPassesOpts): Promise<LoopRunOutcome> {

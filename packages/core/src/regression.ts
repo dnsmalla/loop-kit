@@ -3,7 +3,7 @@
 // The semantic judge is injected by the screen (deps.judge), and a failed sweep is repaired by the generic runner repair;
 // without a judge a textual mismatch is reported, never silently passed.
 import type { FsApi } from "./types/fs.ts";
-import { isNotFound } from "./environment.ts";
+import { isNotFound } from "./kit/host-error.ts";
 
 export interface FaultReport { rel: string; prompt: string; response: string; verify: string | null }
 export type RegressionFs = Pick<FsApi, "read" | "list">;
