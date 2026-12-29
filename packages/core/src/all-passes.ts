@@ -3,7 +3,7 @@
 // pass, was stopped, held for review or blocked ends the run at once; earlier passes' stages stay in the record.
 import { isSetupStage } from "./loop-setup.ts";
 import { maxPassesOf, type LoopEngineConfig } from "./model.ts";
-import { pauseBetween, runBudget, runNativeLoop, stepReviewNote, type LoopRunOutcome, type RunnerDeps, type StepReviewOutcome } from "./runner.ts";
+import { pauseBetween, pauseClock, runBudget, runNativeLoop, stepReviewNote, type LoopRunOutcome, type RunnerDeps, type StepReviewOutcome } from "./runner.ts";
 
 export interface AllPassesOpts {
   /** A tree id of the worktree's current state (no commit). */
@@ -26,9 +26,10 @@ export function hasRealProgress(paths: readonly string[]): boolean {
   });
 }
 
-export async function runAllPasses(config: LoopEngineConfig, deps: RunnerDeps, opts: AllPassesOpts): Promise<LoopRunOutcome> {
+export async function runAllPasses(config: LoopEngineConfig, rawDeps: RunnerDeps, opts: AllPassesOpts): Promise<LoopRunOutcome> {
   const max = maxPassesOf(config);
-  const { remaining, exhausted } = runBudget(config);
+  const { deps, activeMs } = pauseClock(rawDeps);
+  const { remaining, exhausted } = runBudget(config, activeMs);
   let total: LoopRunOutcome | null = null;
   let passesRun = 0;
   let setupDone = false;

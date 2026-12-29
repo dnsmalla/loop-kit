@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: paused time never counts toward a run's wall-clock budget. After a pause longer than the budget, every later
+  step got one second and failed, and a run of several passes or steps ended as "wall-clock budget reached".
 - Autotasks: the package's entry exports the run-output helpers too.
 - Autotasks: one damaged row in the stored custom tasks no longer makes every later save fail in silence, and
   `saveCustomTasks` returns false when the storage refused the tasks.

@@ -128,15 +128,27 @@ export async function waitUnlessCancelled(ms: number, isCancelled?: () => boolea
   for (let left = ms; left > 0 && !isCancelled?.() && !halted?.(); left -= 100) await new Promise((r) => setTimeout(r, Math.min(100, left)));
 }
 
-/** The pause before the next stage or batch: none at 0, and none once the run is cancelled or halted. */
-/**
- * The wall-clock budget and cost ceiling are per RUN: each sub-run gets only what is left of them.
- * shortcut: paused time counts against the remaining wall clock here (the runner excludes it within one sub-run).
- */
-export function runBudget(config: Pick<LoopEngineConfig, "wallClockBudgetSeconds" | "maxCostUsd">) {
+/** `deps` with every hold timed: `activeMs` is the time since this call without the paused time, which no wall-clock budget counts. */
+export function pauseClock(deps: RunnerDeps): { deps: RunnerDeps; activeMs(): number } {
   const started = Date.now();
+  let pausedMs = 0;
+  const hold = deps.holdWhilePaused;
+  return {
+    activeMs: () => Date.now() - started - pausedMs,
+    deps: hold === undefined ? deps : {
+      ...deps,
+      holdWhilePaused: async (timeoutSeconds) => {
+        const since = Date.now();
+        try { return await hold(timeoutSeconds); } finally { pausedMs += Date.now() - since; }
+      },
+    },
+  };
+}
+
+/** The wall-clock budget and cost ceiling are per RUN: each sub-run gets only what is left of them. `activeMs` is the run's own clock. */
+export function runBudget(config: Pick<LoopEngineConfig, "wallClockBudgetSeconds" | "maxCostUsd">, activeMs: () => number) {
   const remaining = (spent: number): { wallClockBudgetSeconds: number | null; maxCostUsd: number | null } => ({
-    wallClockBudgetSeconds: config.wallClockBudgetSeconds === null ? null : config.wallClockBudgetSeconds - (Date.now() - started) / 1000,
+    wallClockBudgetSeconds: config.wallClockBudgetSeconds === null ? null : config.wallClockBudgetSeconds - activeMs() / 1000,
     maxCostUsd: config.maxCostUsd === null ? null : config.maxCostUsd - spent,
   });
   const exhausted = (r: ReturnType<typeof remaining>): string | null =>
@@ -145,6 +157,7 @@ export function runBudget(config: Pick<LoopEngineConfig, "wallClockBudgetSeconds
   return { remaining, exhausted };
 }
 
+/** The pause before the next stage or batch: none at 0, and none once the run is cancelled or halted. */
 export async function pauseBetween(deps: RunnerDeps, seconds: number): Promise<void> {
   if (seconds <= 0 || deps.isCancelled?.() || deps.halt?.()) return;
   await (deps.sleep ? deps.sleep(seconds * 1000) : waitUnlessCancelled(seconds * 1000, deps.isCancelled, deps.halt));
@@ -202,9 +215,8 @@ export function capByBudget(stage: LoopStage, defaultMs: number): number {
  * Each agent call must not outlast the run's wall-clock budget: the stage handed to `runStage`, `repair` and
  * `reviewStep` carries a timeout clamped to what is left, and `budgetLeftSeconds` for calls with their own default.
  */
-function withBudgetTimeouts(config: LoopEngineConfig, deps: RunnerDeps): RunnerDeps {
+function withBudgetTimeouts(config: LoopEngineConfig, deps: RunnerDeps, activeMs: () => number): RunnerDeps {
   if (config.wallClockBudgetSeconds === null && config.maxCostUsd === null) return deps;
-  const started = Date.now();
   // The run's spend so far, from every call's reported usage: the next agent call is capped at what is left.
   let spent = 0;
   const count = <T extends { usage?: { costUsd?: number } }>(r: T): T => { spent += r.usage?.costUsd ?? 0; return r; };
@@ -213,7 +225,7 @@ function withBudgetTimeouts(config: LoopEngineConfig, deps: RunnerDeps): RunnerD
     if (config.wallClockBudgetSeconds !== null) {
       // Never past the budget: with little time left the call is cut short rather than given more (the runner stops
       // before starting one once the budget is spent).
-      const left = Math.max(1, Math.floor(config.wallClockBudgetSeconds - (Date.now() - started) / 1000));
+      const left = Math.max(1, Math.floor(config.wallClockBudgetSeconds - activeMs() / 1000));
       const own = s.timeoutSeconds ?? 1800;
       out = { ...out, ...(left < own ? { timeoutSeconds: left } : {}), budgetLeftSeconds: left } as LoopStage;
     }
@@ -231,9 +243,10 @@ function withBudgetTimeouts(config: LoopEngineConfig, deps: RunnerDeps): RunnerD
 }
 
 export async function runNativeLoop(config: LoopEngineConfig, rawDeps: RunnerDeps): Promise<LoopRunOutcome> {
-  const deps = withBudgetTimeouts(config, rawDeps);
+  const clock = pauseClock(rawDeps);
+  const deps = withBudgetTimeouts(config, clock.deps, clock.activeMs);
   const reviews: StepReviewState = { outcomes: [], closed: new Set(), repairs: new Map(), findings: [], hasGroups: false };
-  let outcome = await runLoopInner(config, deps, reviews);
+  let outcome = await runLoopInner(config, deps, reviews, clock.activeMs);
   // A budget that ends a looping run (cost, wall clock) is the same warning state as running out of rounds, so it never ships.
   if (!outcome.passed && !outcome.cancelled && !outcome.blocked && !outcome.errored && !outcome.stoppedAtLimit && reviews.hasGroups && /^(cost ceiling reached|wall-clock budget reached)/.test(outcome.statusSummary)) {
     outcome = { ...outcome, stoppedAtLimit: true, loopback: { rounds: outcome.iterationsUsed, maxRounds: Math.min(clampIterations(config.maxIterations), LOOPBACK_MAX_ROUNDS), reason: "limit", findings: findingsText(reviews.findings), stopped: true } };
@@ -262,7 +275,7 @@ export function stepReviewNote(outcomes: readonly Pick<StepReviewOutcome, "verdi
   return unresolved + skipped > 0 ? ` · step reviews: ${unresolved} unresolved, ${skipped} skipped` : "";
 }
 
-async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews: StepReviewState): Promise<LoopRunOutcome> {
+async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews: StepReviewState, activeMs: () => number): Promise<LoopRunOutcome> {
   const stages = config.stages.filter((s) => s.enabled);
   if (stages.length === 0) throw new Error("this loop has no enabled stages");
   // Every code-writing loop gets the same cap; a lower configured value still wins.
@@ -323,11 +336,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
   const passedOnce = new Set<string>();
   // Set once a stage has run: the next stage that starts waits config.stageDelaySeconds first (not before the first one).
   let stageRan = false;
-  const started = Date.now();
   const budgetMs = config.wallClockBudgetSeconds === null ? null : Math.max(0, config.wallClockBudgetSeconds) * 1000;
-  // Paused time does not count toward the wall-clock budget (the Mac's pausedSeconds).
-  let pausedMs = 0;
-  const expired = () => budgetMs !== null && Date.now() - started - pausedMs >= budgetMs;
+  const expired = () => budgetMs !== null && activeMs() >= budgetMs;
   let spentUsd = 0;
   const haltedOutcome = (): LoopRunOutcome | null => {
     const reason = deps.halt?.();
@@ -338,9 +348,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
   };
   const heldOutcome = async (): Promise<LoopRunOutcome | null> => {
     if (!deps.holdWhilePaused) return null;
-    const since = Date.now();
     const result = await deps.holdWhilePaused(config.pauseTimeoutSeconds);
-    pausedMs += Date.now() - since;
     if (result !== "timedOut") return null;
     deps.log("pause timed out without a resume; the run is aborted to release the loop");
     return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary: "pause timed out without a resume; the run was aborted", cancelled: true };

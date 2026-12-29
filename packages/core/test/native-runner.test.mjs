@@ -156,13 +156,13 @@ test("a pause that outlasts its timeout aborts the run as cancelled and no furth
 test("paused time does not count toward the wall-clock budget", async (t) => {
   let now = 1_000_000;
   t.mock.method(Date, "now", () => now);
-  let ran = 0;
-  const out = await runNativeLoop(cfg([stage("a", "A"), stage("b", "B")], { wallClockBudgetSeconds: 2 }), {
-    async runStage() { ran += 1; return { ok: true, output: "" }; }, async repair() { throw new Error("no repair"); }, log() {},
-    async holdWhilePaused() { now += 5_000; return "ok"; },
+  const limits = [];
+  const out = await runNativeLoop(cfg([stage("a", "A"), stage("b", "B")], { wallClockBudgetSeconds: 100 }), {
+    async runStage(s) { limits.push(s.timeoutSeconds); return { ok: true, output: "" }; }, async repair() { throw new Error("no repair"); }, log() {},
+    async holdWhilePaused() { now += 500_000; return "ok"; },
   });
   assert.equal(out.passed, true);
-  assert.equal(ran, 2);
+  assert.deepEqual(limits, [100, 100], "a step after a long pause still gets the whole time that is left");
 });
 
 test("time outside a pause still ends the run at the budget", async (t) => {

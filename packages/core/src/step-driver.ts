@@ -8,7 +8,7 @@ import { isSetupStage } from "./loop-setup.ts";
 import { MAX_STEPS_PER_RUN, clampIterations, type LoopEngineConfig, type LoopStage } from "./model.ts";
 import { plural } from "./kit/format.ts";
 import { procOf, type ProcessId } from "./processes.ts";
-import { pauseBetween, runBudget, runNativeLoop, stepReviewNote, type LoopIterationOutcome, type LoopRunOutcome, type RunnerDeps, type StageOutcome, type StepReviewOutcome } from "./runner.ts";
+import { pauseBetween, pauseClock, runBudget, runNativeLoop, stepReviewNote, type LoopIterationOutcome, type LoopRunOutcome, type RunnerDeps, type StageOutcome, type StepReviewOutcome } from "./runner.ts";
 
 export interface StepDriverOpts {
   maxBatches?: number;
@@ -156,7 +156,8 @@ function keepOtherMarks(r: StepRecipe, before: string, now: string, own: string)
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
-export async function runSteps(r: StepRecipe, config: LoopEngineConfig, deps: RunnerDeps, opts: StepDriverOpts): Promise<LoopRunOutcome> {
+export async function runSteps(r: StepRecipe, config: LoopEngineConfig, rawDeps: RunnerDeps, opts: StepDriverOpts): Promise<LoopRunOutcome> {
+  const { deps, activeMs } = pauseClock(rawDeps);
   const requested = opts.maxBatches ?? r.limitOf(config) ?? 3;
   const max = Number.isFinite(requested) ? Math.min(MAX_STEPS_PER_RUN, Math.max(1, Math.trunc(requested))) : 3;
   // A loop that applies nothing (no test command, or Apply turned off) only plans and checks: run it as one loop.
@@ -164,7 +165,7 @@ export async function runSteps(r: StepRecipe, config: LoopEngineConfig, deps: Ru
   const { planning, batch } = splitPhases(r, config.stages);
   const snapshot = planning.filter((s) => s.kind === "codeGraph" && s.graphOp === "snapshot");
 
-  const { remaining, exhausted } = runBudget(config);
+  const { remaining, exhausted } = runBudget(config, activeMs);
   const budgetStop = (summary: string) => /^(wall-clock budget reached|cost ceiling reached)/.test(summary);
 
   // Nothing is planned or changed until the tests can start and pass: a red baseline here means the test command or the tree.

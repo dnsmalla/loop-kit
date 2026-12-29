@@ -106,3 +106,13 @@ test("the dependency install runs once per run, not once per pass", async () => 
   await runAllPasses(config({ stages: [stage(setup), stage("s")], maxPassesPerRun: 3 }), deps, opts);
   assert.deepEqual(ran, [setup, "s", "s", "s"]);
 });
+
+test("paused time does not count toward the budget the next pass gets", async (t) => {
+  let now = 1_000_000;
+  t.mock.method(Date, "now", () => now);
+  const { st, deps, opts } = fake({ moved: [true, false] });
+  deps.holdWhilePaused = async () => { now += 500_000; return "ok"; };
+  const out = await runAllPasses(config({ wallClockBudgetSeconds: 100 }), deps, opts);
+  assert.equal(out.passed, true);
+  assert.equal(st.passes, 2);
+});
