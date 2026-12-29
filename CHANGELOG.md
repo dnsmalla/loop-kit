@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Core: a Regression sweep that was stopped says how many faults it checked, not how many there are.
 - Core: a lesson from another project that does not fit beside the step's own is refused and stays in the inbox. It was
   cut to fit, and the rest was lost.
 - Core: a run with several noisy steps keeps a record that can be read. Its outputs could make the file larger than the

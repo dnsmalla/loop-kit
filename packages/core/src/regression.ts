@@ -188,8 +188,8 @@ export async function runRegression(fs: RegressionFs, faultsRoot: string | reado
   // Read problems are reported first and fail the sweep: a fault that could not be read was not checked.
   const failures: string[] = [...issues.failures];
   const notes: string[] = [...issues.notes];
-  const stopped = (): RegressionResult => ({ passed: false, checked: faults.length, failures, notes, cancelled: true });
   let checked = 0;
+  const stopped = (): RegressionResult => ({ passed: false, checked, failures, notes, cancelled: true });
   for (const f of faults) {
     if (deps.cancelled?.()) return stopped();
     checked += 1;
