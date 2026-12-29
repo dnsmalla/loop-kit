@@ -58,3 +58,7 @@ npm run typecheck
 2. `packages/settings` — defaults, templates and validation.
 3. `packages/catalog` — a versioned professional loop catalog.
 4. Optional host-agnostic UI only after a `LoopHost` contract exists.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

@@ -1,6 +1,7 @@
 {
   "name": "@dnsmalla/loop-kit-core",
   "version": "0.7.0",
+  "license": "MIT",
   "private": false,
   "type": "module",
   "description": "Pure Loop runner, stages, checks and run contracts, independent of the llm-ide UI.",

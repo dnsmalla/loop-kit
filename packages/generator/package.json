@@ -1,6 +1,7 @@
 {
   "name": "@dnsmalla/loop-kit-generator",
   "version": "0.7.0",
+  "license": "MIT",
   "private": false,
   "type": "module",
   "description": "Generate and validate professional, host-neutral Loop specifications.",
