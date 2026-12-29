@@ -209,6 +209,36 @@ test("two concurrent appends for the same month keep both index lines", async ()
   assert.deepEqual(ids, ["a1", "b1"]);
 });
 
+test("the record of a run the index drops is removed, and so are the maps of a loop's older finished runs", async () => {
+  const fs = hashFs();
+  const removed = [];
+  const open = new Set(["system/loop-worktrees/wt-open"]);
+  fs.remove = async (p) => { removed.push(p); fs.files.delete(p); };
+  fs.list = async (p) => {
+    if (p === "system/loop-runs") return { entries: [{ name: "index-2026-09.jsonl" }] };
+    if (open.has(p)) return { entries: [] };
+    throw Object.assign(new Error("missing"), { code: "not_found" });
+  };
+  const run = (id, minute, wt) => {
+    const entry = { ...ENTRY, id, startedAt: `2026-09-15T12:${String(minute).padStart(2, "0")}:00Z` };
+    return h.appendRunRecord(fs, entry, { ...entry, worktree: { runId: wt, branch: "b", baseCommit: "c", repo: "/r" } });
+  };
+  await run("r1", 1, "wt-gone");
+  await run("r2", 2, "wt-open");
+  await run("r3", 3, "wt-redo");
+  removed.length = 0;
+  await run("r4", 4, "wt-redo");
+  assert.deepEqual(removed, ["system/loop-runs/wt-gone/graph"], "an open worktree and the redo's own folder keep their maps");
+
+  const idx = "system/loop-runs/index-2026-09.jsonl";
+  const full = Array.from({ length: h.MAX_RUN_RECORDS }, (_, i) => JSON.stringify({ ...ENTRY, loopId: "other", id: `old${i}` })).join("\n") + "\n";
+  await fs.write(idx, full, { force: true });
+  removed.length = 0;
+  await run("r5", 5, "wt-5");
+  assert.deepEqual(removed, ["system/loop-runs/2026-09/old0.json"]);
+  assert.equal(fs.files.get(idx).text.trim().split("\n").length, h.MAX_RUN_RECORDS);
+});
+
 test("a retry never overwrites a record the first attempt already wrote", async () => {
   const fs = hashFs();
   await fs.write("system/loop-runs/2026-09/r1.json", "FULL RECORD", { expected_hash: null });

@@ -21,7 +21,7 @@ export interface LoopRunIndexEntry {
 }
 
 export type HistoryFs = Pick<FsApi, "list" | "read">;
-export type WriteHistoryFs = HistoryFs & Pick<FsApi, "create" | "write">;
+export type WriteHistoryFs = HistoryFs & Pick<FsApi, "create" | "write"> & Partial<Pick<FsApi, "remove">>;
 const MAX = 50;
 
 function decodeLine(line: string): LoopRunIndexEntry | null {
@@ -97,14 +97,43 @@ export async function appendRunRecord(fs: WriteHistoryFs, entry: LoopRunIndexEnt
     const body = lines.slice(-MAX_RUN_RECORDS).join("\n") + "\n";
     try {
       await fs.write(idx, body, { expected_hash: hash });
-      return;
     } catch (e) {
       // Another run finished at the same time and changed the index between this read and write: re-read and re-apply.
       const code = hostErrorCode(e);
       if ((code === "conflict" || code === "exists") && attempt < 5) continue;
       throw e;
     }
+    await removeOldRunFiles(fs, lines.slice(0, -MAX_RUN_RECORDS), entry, record);
+    return;
   }
+}
+
+/**
+ * After a run is saved: removes the records of the runs the index just dropped, and the code maps of this loop's older
+ * runs (tens of MB each; only a loop's newest run shows them). A run whose worktree is still there can go on, so its
+ * maps stay. Best effort: a failure costs disk space, never the run.
+ */
+async function removeOldRunFiles(fs: WriteHistoryFs, dropped: readonly string[], entry: LoopRunIndexEntry, record: Record<string, unknown>): Promise<void> {
+  const remove = async (path: string) => { try { await fs.remove?.(path); } catch { /* already gone, or only disk space */ } };
+  for (const line of dropped) {
+    const old = decodeLine(line);
+    if (old && isSafeRunId(old.id) && Number.isFinite(Date.parse(old.startedAt))) await remove(runRecordPath(old.id, old.startedAt));
+  }
+  if (!fs.remove) return;
+  const previous = (await readRecentRuns(fs)).filter((r) => r.loopId === entry.loopId && r.id !== entry.id && r.startedAt < entry.startedAt);
+  for (const r of previous) {
+    const graph = isSafeRunId(r.id) ? runGraphFolder(await loadRunRecord(fs, r.id, r.startedAt)) : null;
+    // A redo works in the same worktree, so the older run's folder can be this run's own.
+    if (!graph || graph === runGraphFolder(record)) continue;
+    const worktreeGone = await fs.list(graph.replace("loop-runs", "loop-worktrees").replace(/\/graph$/, "")).then(() => false, isMissing);
+    if (worktreeGone) await remove(graph);
+  }
+}
+
+/** The folder a run's own code maps are in (`system/loop-runs/<worktree id>/graph`), or null for a run without one. */
+function runGraphFolder(record: Record<string, unknown> | null): string | null {
+  const runId = decodeFactoryFields(record).worktree?.runId;
+  return runId && isSafeRunId(runId) ? `system/loop-runs/${runId}/graph` : null;
 }
 
 function indexLineHasId(line: string, id: string): boolean {
@@ -350,6 +379,8 @@ export async function deleteRunHistory(
   }
   const recordPath = runRecordPath(entry.id, entry.startedAt);
   await attempt(recordPath, () => removeIfPresent(fs, recordPath, removed));
+  const graph = runGraphFolder(record);
+  if (graph) await attempt(graph, () => removeIfPresent(fs, graph, removed));
   const target = summaryRemovalTarget(record?.summaryPath);
   if (target) await attempt(target.path, () => removeIfPresent(fs, target.path, removed));
   return { removed, failed };

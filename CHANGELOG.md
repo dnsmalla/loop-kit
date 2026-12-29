@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Core: a project's run history no longer grows for ever. When the month's index drops its oldest run, that run's record
+  goes to the Trash too, and so do the code maps of a loop's older runs once their worktree is gone. Deleting a run also
+  removes its maps.
 - Core: the test map counts the unit tests a Rust file keeps in itself, and a Rust test file is not a source to test.
   graph-kit's code graph now holds Rust, so every Rust function would have been listed as untested.
 - Core: a run's record keeps the lines added and removed per file (`diffSummary.stats`), so a report can show before
