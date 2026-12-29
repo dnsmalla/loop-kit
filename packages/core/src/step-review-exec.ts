@@ -141,10 +141,11 @@ export async function reviewStepOnce(ctx: StageExecContext, loop: LoopDefinition
   if (diff.text.trim() === "") return skipped("the step's diff is empty");
   const message = reviewMessage(loop, stage, outputPath, ctx.runCommand, diff, stage.skillId === "skills/refactor-apply" ? await lostSince(ctx, diff, "judge") : []);
   const reviewMs = capByBudget(stage, STEP_REVIEW_TIMEOUT_MS);
-  const before = await dirtyBefore(ctx);
+  let before = await dirtyBefore(ctx);
+  const snapshotAgain = async (): Promise<void> => { before = await dirtyBefore(ctx); };
   const g: GuardedCallOutcome<AgentRunReply> = await guardedAgentCall<AgentRunReply>({
-    before,
-    call: () => postAgentRun(ctx, agentRunBody({ message, stage: { kind: "skill", skillId: STEP_REVIEW_SKILL, outputPath: null, budgetLeftUsd: (stage as { budgetLeftUsd?: number }).budgetLeftUsd }, repoRoot: ctx.runRoot, timeoutMs: reviewMs, projectRoot: ctx.projectRoot, llmDocExists: false, outputSchema: STEP_VERDICT_SCHEMA }), reviewMs, budgetLeftMs(stage)),
+    get before() { return before; },
+    call: () => postAgentRun(ctx, agentRunBody({ message, stage: { kind: "skill", skillId: STEP_REVIEW_SKILL, outputPath: null, budgetLeftUsd: (stage as { budgetLeftUsd?: number }).budgetLeftUsd }, repoRoot: ctx.runRoot, timeoutMs: reviewMs, projectRoot: ctx.projectRoot, llmDocExists: false, outputSchema: STEP_VERDICT_SCHEMA }), reviewMs, budgetLeftMs(stage), snapshotAgain),
     changedNow: () => changedPathsNow(ctx),
     check: (paths, b, created) => guardReviewWrites(ctx, paths, b, created),
   });

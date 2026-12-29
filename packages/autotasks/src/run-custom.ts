@@ -1,6 +1,6 @@
 // Run one custom Auto Task through the same core agent endpoint the built-in tasks use. Kept free of React so the
 // page and the shell-level scheduler share exactly one path.
-import { AGENT_TRANSPORT_GRACE_MS, guardedAgentCall, type AgentWrites } from "@dnsmalla/loop-kit-core/agent-call";
+import { AGENT_TRANSPORT_GRACE_MS, guardedAgentCall, whenTaken, type AgentWrites } from "@dnsmalla/loop-kit-core/agent-call";
 import { readOnlyCheck } from "./read-only.ts";
 import { agentRunSucceeded } from "@dnsmalla/loop-kit-core/agent-run";
 import { customTaskMessage, type CustomAutoTask } from "./custom.ts";
@@ -17,6 +17,8 @@ export interface CustomRunDeps {
   request<T>(path: string, init?: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal; timeoutMs?: number }): Promise<T>;
   /** Aborts the agent call (the page's Stop). Absent = not stoppable from outside. */
   signal?: AbortSignal;
+  /** Told once when the core has no free place for the task and it waits for one. */
+  onWait?(line: string): void;
   workRoot(): Promise<string>;
   changedPaths(): Promise<string[] | null>;
   revert(paths: string[], created: string[]): Promise<void>;
@@ -46,15 +48,17 @@ export async function runCustomTask(task: CustomAutoTask, deps: CustomRunDeps): 
   const decision = await modelDecision(deps);
   if (!decision.proceed) return { ok: false, reply: "", writes: [], error: decision.notice ?? "Auto Tasks are paused by model limits.", paused: true };
   const workRoot = await deps.workRoot();
-  const snapshot = await deps.changedPaths();
+  let snapshot = await deps.changedPaths();
   const undone: string[] = [];
   // Only a reply that came back carries the agent's own writes. After a throw (Stop, timeout, lost connection) the dirty
   // paths are whatever changed during the run, which may be the user's own edits: those are never reverted.
   let returned = false;
   const revertReply = readOnlyCheck(async (paths, created) => { await deps.revert(paths, created); undone.push(...paths); });
   const g = await guardedAgentCall<CustomAgentReply>({
-    before: snapshot === null ? null : new Set(snapshot),
-    call: async () => {
+    get before() { return snapshot === null ? null : new Set(snapshot); },
+    call: () => whenTaken(async (waited) => {
+      // What the user changed during the wait is theirs, not the task's.
+      if (waited > 0) snapshot = await deps.changedPaths();
       const reply = await deps.request<CustomAgentReply>("/kb/loop/agent-run", {
         method: "POST",
         // The core gives a read-only run no write tool; the revert below stays as the second safety net.
@@ -64,7 +68,7 @@ export async function runCustomTask(task: CustomAutoTask, deps: CustomRunDeps): 
       });
       returned = true;
       return reply;
-    },
+    }, { isStopped: () => deps.signal?.aborted === true, onWait: deps.onWait }),
     changedNow: deps.changedPaths,
     check: async (paths, before, created) => (returned ? revertReply(paths, before, created) : null),
   });

@@ -133,3 +133,47 @@ test("custom runner: a successful run whose writes were undone says so in its wa
   assert.equal(r.warning, "Undone, because a custom task may not change files: CHANGELOG.md");
   assert.deepEqual(r.writes, [], "undone writes are not reported as left behind");
 });
+
+/** Time that passes only while something waits, so a wait takes no time here. */
+function fakeClock(t) {
+  let now = 1_000_000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (f, ms = 0) => { now += ms; queueMicrotask(f); return 0; });
+}
+
+const busy = () => Object.assign(new Error("no free place"), { code: "BUSY" });
+
+test("custom runner: a task the core has no place for waits and then runs; what the user changed meanwhile is not put back", async (t) => {
+  fakeClock(t);
+  const lines = [], reverted = [];
+  let sent = 0, looked = 0;
+  const r = await runCustomTask(base, {
+    request: async (path) => {
+      if (path.startsWith("/kb/usage/resolve")) return { provider: "anthropic", model: null, status: "ok" };
+      if (++sent < 3) throw busy();
+      return { reply: "looks good", resultSubtype: "success", changedPaths: ["notes/mine.md"], createdPaths: [] };
+    },
+    onWait: (line) => lines.push(line),
+    workRoot: async () => "/p", changedPaths: async () => (looked++ === 0 ? [] : ["notes/mine.md"]), revert: async (paths) => { reverted.push(paths); },
+  });
+  assert.equal(sent, 3);
+  assert.equal(r.reply, "looks good");
+  assert.deepEqual(lines, ["waiting to start: no free place"]);
+  assert.deepEqual(reverted, []);
+});
+
+test("custom runner: Stop ends the wait and nothing more is sent", async (t) => {
+  fakeClock(t);
+  const ac = new AbortController();
+  let sent = 0;
+  const r = await runCustomTask(base, {
+    request: async (path) => {
+      if (path.startsWith("/kb/usage/resolve")) return { provider: "anthropic", model: null, status: "ok" };
+      sent++; queueMicrotask(() => ac.abort());
+      throw busy();
+    },
+    signal: ac.signal, workRoot: async () => "/p", changedPaths: async () => [], revert: async () => {},
+  });
+  assert.equal(r.ok, false);
+  assert.equal(sent, 1);
+});

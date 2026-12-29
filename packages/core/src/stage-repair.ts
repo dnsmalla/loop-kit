@@ -80,13 +80,14 @@ export async function repairStage(ctx: StageExecContext, s: LoopStage, output: s
   // NOTE: kept out of FACTORY_REPAIR_HINT, which a generated registry pins byte for byte.
   if (isFactoryLoop(target)) message.push(FACTORY_REPAIR_HINT, "If .factory/HUMAN-REVIEW.md exists, read it first.");
   const repairMs = capByBudget(s, REPAIR_TIMEOUT_MS);
-  const before = await dirtyBefore(ctx);
+  let before = await dirtyBefore(ctx);
+  const snapshotAgain = async (): Promise<void> => { before = await dirtyBefore(ctx); };
   // Set by the check when this attempt's protected edits were all reverted (see the return below).
   const undo: { paths: string[] | null } = { paths: null };
   const g: GuardedCallOutcome<AgentRunReply> = await guardedAgentCall<AgentRunReply>({
-    before,
+    get before() { return before; },
     // agentRunBody carries the stage's write scope (a refactor's input path), which the repair must keep to.
-    call: () => postAgentRun(ctx, { ...agentRunBody({ message: message.join("\n\n"), stage: s, repoRoot: ctx.runRoot, timeoutMs: repairMs, projectRoot: ctx.projectRoot, llmDocExists: false }), ...(checksOnlyLlmDoc(s, target.config.stages) ? { writeScope: "llm-doc" as const } : {}), skills: [], model: target.config.repairModel ?? undefined, ...(isFactoryLoop(target) ? { denyWrite: ".factory" as const } : {}) }, repairMs, budgetLeftMs(s)),
+    call: () => postAgentRun(ctx, { ...agentRunBody({ message: message.join("\n\n"), stage: s, repoRoot: ctx.runRoot, timeoutMs: repairMs, projectRoot: ctx.projectRoot, llmDocExists: false }), ...(checksOnlyLlmDoc(s, target.config.stages) ? { writeScope: "llm-doc" as const } : {}), skills: [], model: target.config.repairModel ?? undefined, ...(isFactoryLoop(target) ? { denyWrite: ".factory" as const } : {}) }, repairMs, budgetLeftMs(s), snapshotAgain),
     changedNow: () => changedPathsNow(ctx),
     // A repair gets no Implement exemption (stage = null): it can never edit the verifier. `repairOf: s` only lets
     // a Structure stage's own repair create a missing pytest.ini, and only a pytest.ini vetted by

@@ -97,3 +97,21 @@ test("a loop's step and its repair both wait", async (t) => {
   assert.deepEqual([step.sent.length, repair.sent.length], [2, 2]);
   assert.ok([a, b].every((x) => x.log.some((l) => /^waiting to start/.test(l))));
 });
+
+test("a loop that works in the project itself: a file the user changed during the wait counts as theirs", async (t) => {
+  fakeClock(t);
+  const loop = initialProjectStore("npm test").loops.find((l) => l.config.stages.some((s) => s.kind === "skill"));
+  const skill = loop.config.stages.find((s) => s.kind === "skill");
+  // package.json is protected: written by the agent it is put back, changed by the user it is not.
+  const wrote = { ...OK, changedPaths: ["package.json"] };
+  const put = async (answers, dirty) => {
+    const reverted = [];
+    const { core } = coreOf(...answers);
+    let asked = 0;
+    const host = async (c, a) => { if (c === "loop_changed_paths") return dirty[Math.min(asked++, dirty.length - 1)]; if (c === "loop_revert_paths") reverted.push(...a.paths); return {}; };
+    await createStageDeps(ctxOf(core, { host }).ctx, loop).repair(skill, "it failed", 1);
+    return reverted;
+  };
+  assert.deepEqual(await put([wrote], [[]]), ["package.json"]);
+  assert.deepEqual(await put([refusal("BUSY"), wrote], [[], ["package.json"]]), []);
+});

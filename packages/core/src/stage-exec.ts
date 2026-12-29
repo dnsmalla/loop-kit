@@ -157,7 +157,8 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   const earlierOwn = new Set(halt.createdTestsByStage?.get(s.id) ?? []);
   if (writesTests && !loopback) halt.createdTestsByStage?.delete(s.id);
   const own = writesTests ? halt.createdTestsByStage?.get(s.id) ?? new Set<string>() : new Set<string>();
-  const before = await dirtyBefore(ctx);
+  let before = await dirtyBefore(ctx);
+  const snapshotAgain = async (): Promise<void> => { before = await dirtyBefore(ctx); };
   // The batch's file list as planned, read BEFORE the agent runs: apply edits the plan itself (it marks the batch done),
   // so a list read afterwards could name a module the agent added to it.
   const moves = ctx.runId !== null && !isFactoryLoop(target) && s.skillId !== null && REFACTOR_MOVE_SKILLS.has(s.skillId);
@@ -182,8 +183,9 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
   /** Existing tests the writer edited and the loop put back: they are no work of this step. */
   let putBack: string[] = [];
   const g = await guardedAgentCall<AgentRunReply>({
-    before,
+    get before() { return before; },
     call: () => {
+      // No new snapshot here: another call of the group may already have written its pages.
       if (pages) return runPageGroups({
         groups: pages, timeoutMs, budgetUsd: (s as { budgetLeftUsd?: number }).budgetLeftUsd, isCancelled: ctx.isCancelled,
         call: (group, ms, budgetLeftUsd) => postAgentRun(ctx, agentRunBody({
@@ -191,10 +193,10 @@ async function runSkill(ctx: StageExecContext, s: LoopStage, target: LoopDefinit
         }), ms, ms),
       });
       const body = { ...agentRunBody({ message: parts.join("\n\n"), stage: s, repoRoot: ctx.runRoot, timeoutMs, projectRoot: ctx.projectRoot, llmDocExists }), ...(checkChannel ? { checkChannel } : {}) };
-      if (!checkChannel) return postAgentRun(ctx, body, timeoutMs, budgetLeftMs(s));
+      if (!checkChannel) return postAgentRun(ctx, body, timeoutMs, budgetLeftMs(s), snapshotAgain);
       const served = serveChecks(ctx, s, target, verifyStages, checkChannel, halt);
       // The core pauses the step's timer while a check runs, so the request may outlast the step's own limit by that much.
-      return postAgentRun(ctx, body, timeoutMs + CHECK_RUNS_PER_STEP * CHECK_ANSWER_TIMEOUT_MS, budgetLeftMs(s)).finally(served.stop);
+      return postAgentRun(ctx, body, timeoutMs + CHECK_RUNS_PER_STEP * CHECK_ANSWER_TIMEOUT_MS, budgetLeftMs(s), snapshotAgain).finally(served.stop);
     },
     changedNow: () => changedPathsNow(ctx),
     check: async (paths, b, created) => {
