@@ -21,9 +21,18 @@ Each package exports compiled `dist/` JavaScript and declarations. `dist/` is no
 by `npm test`, and by `npm pack`/`npm publish` through each package's `prepack`) creates it. llm-ide imports the
 TypeScript sources through its workspace and builds `dist/` in `make loopkit-install`.
 
-## Running tests
+## Using it
 
-The repository is one npm workspace:
+```ts
+import { loadLoops } from "@dnsmalla/loop-kit-core/store";
+import { describeCron, nextFireAfter } from "@dnsmalla/loop-kit-autotasks";
+import { generateLoop, validateLoopSpec } from "@dnsmalla/loop-kit-generator";
+```
+
+Node 22 or newer. Each package's README says what is in it: [core](packages/core/README.md),
+[autotasks](packages/autotasks/README.md), [generator](packages/generator/README.md).
+
+## Working on it
 
 ```bash
 npm ci
@@ -31,11 +40,7 @@ npm test
 npm run typecheck
 ```
 
-To run one package:
-
-```bash
-npm test --workspace @dnsmalla/loop-kit-core
-```
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules for a change and the steps of a release.
 
 ## Boundary
 
