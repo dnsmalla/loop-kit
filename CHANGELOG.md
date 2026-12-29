@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 - loop-kit is now under the MIT licence. Each package ships the licence text.
 - Core: a Regression sweep that was stopped says how many faults it checked, not how many there are.
 - Core: a lesson from another project that does not fit beside the step's own is refused and stays in the inbox. It was
