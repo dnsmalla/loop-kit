@@ -361,6 +361,11 @@ test("loop runs report each step to onStage and their end to onRunFinished, like
   assert.equal(info.itemKey, `loop:${byKey("test").id}`);
   assert.equal(info.statusCode, runStatusCode(PASSED));
   assert.equal(info.mode, "full");
+  assert.equal("missingTool" in info, false);
+  start(byKey("test"));
+  await settle();
+  await finish(1, { ...FAILED, missingTool: true });
+  assert.equal(world.finishedInfo[1].missingTool, true);
 });
 
 test("a refused run reports no finished info; a loop run has a progress value like a Factory run", async () => {

@@ -400,3 +400,18 @@ test("a plan without areas never re-plans, and a run re-plans at most three time
   assert.equal(many.state.plans, 4, "the first plan and three re-plans");
   assert.equal(all.statusSummary, "4 batches applied (R1, R2, R3, R4)");
 });
+
+test("a test program that is missing ends the batches: the step stays todo and the run is flagged", async () => {
+  const run = async (missingFrom) => {
+    const { state, deps, opts } = fakeRun({ plan: TODO("R1") + "\n" + TODO("R2") });
+    const inner = deps.runStage;
+    deps.runStage = async (s) => (s.id === "test" && (missingFrom === "start" || state.applied) ? { ok: false, output: "sh: 1: pytest: not found", exitCode: 127 } : inner(s));
+    const out = await runRefactorBatches(config([PLAN, SNAP, APPLY, { ...TEST, command: "pytest -q" }]), deps, opts);
+    assert.equal(out.missingTool, true, missingFrom);
+    assert.match(out.statusSummary, /pytest was not found\. Install pytest/, missingFrom);
+    assert.match(state.plan, /### R1 — R1 \(status: todo\)/);
+    return state.ran.filter((id) => id === "apply").length;
+  };
+  assert.equal(await run("start"), 0, "the pre-check ends it before planning");
+  assert.equal(await run("apply"), 1, "no second batch");
+});

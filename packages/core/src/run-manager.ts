@@ -481,6 +481,7 @@ async function executeFactoryRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, 
         changedFiles, branch: finished.info.branch,
         // Either kind of "nothing to do" (Implement changed nothing, or Plan said no-change) reads the same on the issue.
         ...(o.noChange || o.planNoChange ? { noChange: true } : {}),
+        ...(o.missingTool ? { missingTool: true } : {}),
       });
     } catch { /* a listener must never change the run's own outcome */ }
   }
@@ -541,6 +542,7 @@ async function executeLoopRun(d: RunManagerDeps, run: ManagedRun, fs: FsApi, req
         item: run.item, steps: summarizeSteps(o.stages), stepReviews: countStepReviews(o.stepReviews),
         durationSeconds: (d.now().getTime() - loopStarted.getTime()) / 1000, costUsd: o.costUsd ?? null, shipLine: done.facts.shipLine,
         changedFiles: done.facts.changedFiles, branch: done.facts.branch,
+        ...(o.missingTool ? { missingTool: true } : {}),
       });
     } catch { /* a listener must never change the run's own outcome */ }
   }

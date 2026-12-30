@@ -10,7 +10,8 @@ import { writeScopeFor } from "./factory.ts";
 import { effectiveReviewAfter } from "./review.ts";
 import { LOOPBACK_IDENTICAL_STOP, LOOPBACK_MAX_ROUNDS, LOOPBACK_STOPPED_CODE, failureSignature, findingsText, headAndTail, groupOfCode, groupOfVerify, loopbackGroups, stoppedSummary, unchangedSummary, baselineSummary, noFixSummary, stuckReason, type FindingsEntry, type LoopbackContext, type LoopbackGroup } from "./loopback.ts";
 import { plural } from "./kit/format.ts";
-import { missingTool } from "./missing-tool.ts";
+import { missingTool, ownMissingTool, type MissingTool } from "./missing-tool.ts";
+import { failureLine } from "./failure-line.ts";
 import type { StepReviewResult, StepReviewOutcome, RunnerDeps, LoopRunOutcome, StepSnapshot, StageOutcome, LoopIterationOutcome } from "./runner-types.ts";
 import { pauseClock, withBudgetTimeouts, pauseBetween } from "./run-budget.ts";
 
@@ -156,6 +157,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     if (round && round.length > 0) closeRound();
     return { passed: false, costUsd: spentUsd, iterationsUsed, stages: outcomes, iterations, failedStage: null, statusSummary, ...extra };
   };
+  const missingOutcome = (stage: LoopStage, tool: MissingTool): LoopRunOutcome =>
+    end(`${stage.name} failed; ${tool.why}`, { failedStage: stage, ...(tool.install ? { missingTool: true } : {}) });
   const haltedOutcome = (): LoopRunOutcome | null => {
     const reason = deps.halt?.();
     if (!reason) return null;
@@ -268,8 +271,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     const iterationOutcomes: StageOutcome[] = [];
     round = iterationOutcomes;
     let failed: StageOutcome | null = null;
-    let missing: string | null = null;
-    let trigger: { group: LoopbackGroup; verify: LoopStage; source: "tests" | "review"; text: string; fromGate?: boolean } | null = null;
+    let missing: MissingTool | null = null;
+    let trigger: { group: LoopbackGroup; verify: LoopStage; source: "tests" | "review"; text: string; fromGate?: boolean; missing?: MissingTool | null } | null = null;
     type OwedChecks = { group: LoopbackGroup; writers: string[]; files: number };
     let owed = null as OwedChecks | null;
     const payOwedChecks = async (): Promise<NonNullable<typeof trigger> | null> => {
@@ -289,7 +292,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         iterationOutcomes.push(o);
         deps.onProgress?.({ type: "stage-result", stage: v, ok: again.ok, iteration, durationMs: o.durationMs ?? 0, costUsd: again.usage?.costUsd });
         deps.log(`${again.ok ? "✓" : "✗"} ${v.name}: ${again.ok ? "passed" : "failed"}`);
-        if (!again.ok && v.severity === "blocking") return { group: due.group, verify: v, source: "tests", text: again.output };
+        if (!again.ok && v.severity === "blocking") return { group: due.group, verify: v, source: "tests", text: again.output, missing: ownMissingTool(v.command, again) };
       }
       return null;
     };
@@ -343,9 +346,10 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
         if (deps.isCancelled?.()) return cancelledOutcome();
         if (expired()) return expiredOutcome();
         if (base && !base.ok) {
-          const summary = base.summary ?? baselineSummary();
+          const tool = ownMissingTool(base.stage.command, base);
+          const summary = tool ? `${base.stage.name} failed; ${tool.why}` : base.summary ?? baselineSummary();
           deps.log(summary);
-          return end(summary, { failedStage: base.stage, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: base.reason ?? "baseline", findings: findingsText([{ round: iteration, source: "tests", text: headAndTail(base.output, 12_000) }]), stopped: true } });
+          return end(summary, { ...(tool ? { missingTool: true } : {}), failedStage: base.stage, stoppedAtLimit: true, loopback: { rounds: iteration, maxRounds, reason: base.reason ?? "baseline", findings: findingsText([{ round: iteration, source: "tests", text: headAndTail(base.output, 12_000) }]), stopped: true } });
         }
         const ceilingAfterBaseline = ceilingOutcome(stage);
         if (ceilingAfterBaseline) return ceilingAfterBaseline;
@@ -441,7 +445,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       if (!result.ok && stage.severity === "blocking" && verifyGroup) {
         // Tests failed after a code stage: go back to that stage with the output instead of handing it to a repair agent.
         reviewDue.delete(verifyGroup.closerId);
-        trigger = { group: verifyGroup, verify: stage, source: "tests", text: result.output };
+        trigger = { group: verifyGroup, verify: stage, source: "tests", text: result.output, missing: ownMissingTool(stage.command, result) };
         break;
       }
       if (!result.ok && stage.severity === "blocking" && deps.gateLoopback) {
@@ -492,6 +496,8 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
       const haltAfterRound = haltedOutcome();
       if (haltAfterRound) return haltAfterRound;
       if (deps.isCancelled?.()) return cancelledOutcome();
+      // No fix round can install a program.
+      if (trigger.missing) return missingOutcome(trigger.verify, trigger.missing);
       const code = trigger.group.codeStages[0];
       const entry: FindingsEntry = { round: iteration, source: trigger.source, text: headAndTail(trigger.text, 12_000) };
       if (trigger.source === "tests" && groupCodeChanged.get(trigger.group.closerId) === false) {
@@ -541,10 +547,16 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     if (deps.isCancelled?.()) return cancelledOutcome();
     const used = repairs.get(failed.stage.id) ?? 0;
     // Only an explicit false disables repair: an in-memory template stage carries no allowsRepair at all.
+    const disabled = failed.stage.allowsRepair === false;
+    // A repair can add a tool that another tool starts to the project; it cannot install the command's own program.
+    if (missing && (disabled || ownMissingTool(failed.stage.command, { exitCode: 127, output: failed.output }))) return missingOutcome(failed.stage, missing);
+    if (disabled) {
+      const line = failed.stage.kind === "shellCommand" ? failureLine(failed.output) : null;
+      return end(`${failed.stage.name} failed${line === null ? "; repair is disabled for this stage" : `: ${line}`}`, { failedStage: failed.stage });
+    }
     // A snapshot fails on a missing, broken, oversized or empty graph or a host error: no edit to the project repairs it.
-    const noRepair = failed.stage.allowsRepair === false ? missing ?? "repair is disabled for this stage" : procOf(failed.stage) === "graph.snapshot" ? "an AI repair cannot fix the graph itself" : null;
-    if (noRepair) {
-      return end(`${failed.stage.name} failed; ${noRepair}`, { failedStage: failed.stage });
+    if (procOf(failed.stage) === "graph.snapshot") {
+      return end(`${failed.stage.name} failed; an AI repair cannot fix the graph itself`, { failedStage: failed.stage });
     }
     if (used >= Math.max(1, config.maxRepairsPerStage)) {
       return end(`${failed.stage.name} failed; repair budget exhausted${undoneNote(failed.stage.id)}`, { failedStage: failed.stage });

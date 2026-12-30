@@ -85,7 +85,7 @@ export interface RunManagerDeps {
    * posts the run summary. `steps`, `durationSeconds`, `costUsd` and `shipLine` (the autoShip log line,
    * "" when none) describe the run for that summary.
    */
-  onRunFinished?(info: { runId: string; itemKey: string; projectRoot: string; mode: RunMode; statusCode: string; statusSummary: string; item: RunItem; steps: { name: string; ok: boolean; attempts: number }[]; durationSeconds: number; costUsd: number | null; shipLine: string; stepReviews: StepReviewCounts | null; noChange?: boolean; /** The files the run changed; null when unknown. */ changedFiles?: string[] | null; branch?: string | null }): void;
+  onRunFinished?(info: { runId: string; itemKey: string; projectRoot: string; mode: RunMode; statusCode: string; statusSummary: string; item: RunItem; steps: { name: string; ok: boolean; attempts: number }[]; durationSeconds: number; costUsd: number | null; shipLine: string; stepReviews: StepReviewCounts | null; noChange?: boolean; /** The files the run changed; null when unknown. */ changedFiles?: string[] | null; branch?: string | null; /** A program that has to be installed is missing. */ missingTool?: true }): void;
 }
 
 /** The host's RunInfo (Phase A Task 4), camelCase on the wire. */

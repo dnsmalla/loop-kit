@@ -303,7 +303,7 @@ test("a Set up step that stops at a missing program names it, in the words of ev
   assert.equal(await summary("npm error code 127\nnpm error sh: 1: node-gyp: not found"), npm.replaceAll("npm", "node-gyp"), "a program that the tool itself starts");
   assert.equal(await summary("/bin/sh: ./gradlew: No such file or directory"), "Set up failed; ./gradlew was not found", "a project file is not installed");
   assert.match(await summary("something else"), /a program it needs was not found; see the step's output/);
-  assert.equal(await summary("sh: 1: npm: not found\nnpm error 404", 1), "Set up failed; repair is disabled for this stage", "any other exit code is another problem");
+  assert.doesNotMatch(await summary("sh: 1: npm: not found\nnpm error 404", 1), /Install npm/, "any other exit code is another problem");
 });
 
 test("a failed graph snapshot ends the run without an AI repair; a failed graph check is still repaired", async () => {
@@ -1553,4 +1553,60 @@ test("the plan and doc writers run once: a repaired check does not pay for them 
     await runNativeLoop(cfg([s(index), s(write), s(check)]), { async runStage(x) { order.push(x.id); return { ok: x.id !== check || ++checks > 1, output: "too long" }; }, async repair() { order.push("repair"); return { ok: true, output: "" }; }, log() {} });
     assert.deepEqual(order, [index, write, check, "repair", check]);
   }
+});
+
+test("a command whose own program is missing is not repaired; a program that a tool starts is", async () => {
+  const run = async (command, output) => {
+    let repairs = 0;
+    const out = await runNativeLoop({ ...cfg([stage("x", "X")]), stages: [stage("a", "Test", { command })] }, {
+      async runStage() { return repairs ? { ok: true, output: "" } : { ok: false, output, exitCode: 127 }; },
+      async repair() { repairs += 1; return { ok: true, output: "fixed" }; }, log() {},
+    });
+    return { out, repairs };
+  };
+  assert.equal((await run("CI=1 pytest -q", "sh: 1: pytest: not found")).repairs, 0);
+  const own = await run("cd app && pytest -q", "sh: 1: pytest: not found");
+  assert.equal(own.repairs, 0);
+  assert.equal(own.out.missingTool, true);
+  assert.match(own.out.statusSummary, /^Test failed; pytest was not found\. Install pytest /);
+  for (const [command, said] of [["npm test", "sh: 1: vitest: not found"], ["npx vitest", "sh: 1: vitest: not found"], ["./gradlew test", "sh: 1: ./gradlew: not found"]]) {
+    const other = await run(command, said);
+    assert.equal(other.repairs, 1, command);
+    assert.equal(other.out.missingTool, undefined, command);
+  }
+});
+
+test("a step that may not be repaired says why its command failed, and flags only a program to install", async () => {
+  const run = (output, exitCode) => runNativeLoop({ ...cfg([stage("x", "X")]), stages: [stage("a", "Set up", { command: "npm ci", allowsRepair: false })] }, {
+    async runStage() { return { ok: false, output, exitCode }; }, async repair() { throw new Error("no repair"); }, log() {},
+  });
+  const other = await run("npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/x - Not found", 1);
+  assert.match(other.statusSummary, /^Set up failed: .*Not Found/);
+  assert.equal(other.missingTool, undefined);
+  assert.equal((await run("sh: 1: npm: not found", 127)).missingTool, true);
+  assert.equal((await run("sh: 1: ./gradlew: not found", 127)).missingTool, undefined);
+  assert.equal((await run("something else", 127)).missingTool, undefined);
+});
+
+test("Verify without its program ends the run with no loopback round; one that a tool starts still loops back", async () => {
+  const run = async (output, baseline) => {
+    const calls = [];
+    const out = await runNativeLoop(cfg([stage("apply", "Apply", { kind: "skill", skillId: "skills/refactor-apply" }), stage("t", "Test", { command: "npm test" })]), {
+      async runStage(s) { calls.push(s.name); return s.id === "t" ? { ok: false, output, exitCode: 127 } : { ok: true, output: "" }; },
+      ...(baseline ? { async baselineCheck(verify) { return { ok: false, stage: verify[0], output, exitCode: 127 }; } } : {}),
+      async repair() { throw new Error("no repair"); }, log() {},
+    });
+    return { out, calls };
+  };
+  const own = await run("sh: 1: npm: not found");
+  assert.deepEqual(own.calls, ["Apply", "Test"]);
+  assert.equal(own.out.missingTool, true);
+  assert.match(own.out.statusSummary, /^Test failed; npm was not found\. Install npm /);
+  const nested = await run("sh: 1: vitest: not found");
+  assert.ok(nested.calls.length > 2, "back to Apply");
+  assert.equal(nested.out.missingTool, undefined);
+  const base = await run("sh: 1: npm: not found", true);
+  assert.deepEqual(base.calls, [], "a red baseline runs no step");
+  assert.equal(base.out.missingTool, true);
+  assert.match(base.out.statusSummary, /^Test failed; npm was not found/);
 });

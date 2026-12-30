@@ -1012,6 +1012,11 @@ test("a loopback-stopped run opens no MR and records stopped.limit with its loop
   assert.deepEqual(rec.record.loopback, loopback);
   assert.equal(finishedInfo[0].statusCode, "stopped.limit");
   assert.equal(notes.includes("Opening the MR"), false);
+  assert.equal("missingTool" in finishedInfo[0], false);
+  const b = rm.startRun("/p", item(2), "full");
+  await settle();
+  await finish(b, FAILED({ missingTool: true }));
+  assert.equal(finishedInfo[1].missingTool, true);
 });
 
 test("a stopped run in human review mode is not held: no awaiting field, not awaiting_review", async () => {

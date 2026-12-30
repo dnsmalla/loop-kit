@@ -4,6 +4,11 @@
 
 - Core: a Set up step that stops because a program is missing names it: "npm was not found. Install npm on the computer
   or server where this runs, then start again". It only said that repair is disabled for this stage.
+- Core: a test, check or baseline step whose own command is not installed (`pytest`, `npm`) ends the run at once with the
+  same sentence. No AI repair and no new round is paid for: neither can install a program. A tool that another tool starts
+  (npm, then `vitest`) is still repaired, as the project can add it.
+- Core: the run's outcome and `onRunFinished` carry `missingTool: true` when a program has to be installed.
+- Core: a command step that may not be repaired says why it failed, when its output has a line that tells.
 - Core: a step the core refuses before any agent starts (no free place, an SDK or plugin update, too many requests) waits
   and asks again every five seconds, for at most half an hour and never past the run's own time budget. It ended the run
   before. Stop ends the wait at once. This holds for steps, repairs and step reviews. After the wait the list of files that

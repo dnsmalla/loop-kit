@@ -351,7 +351,7 @@ async function baselineCheckpoint(ctx: StageExecContext): Promise<string | null>
 }
 
 /** The result of the baseline: a failing result that stops the run, or ok when the run may carry on. */
-export interface BaselineResult { ok: boolean; stage: LoopStage; output: string; costUsd?: number; /** The card's summary when the stop is not a failing Verify. */ summary?: string; reason?: "protected" }
+export interface BaselineResult { ok: boolean; stage: LoopStage; output: string; exitCode?: number | null; costUsd?: number; /** The card's summary when the stop is not a failing Verify. */ summary?: string; reason?: "protected" }
 
 /**
  * The Factory baseline: the Verify set run on the untouched branch before the first code step. A failing non-lint stage
@@ -370,7 +370,7 @@ export async function runBaselineCheck(ctx: StageExecContext, loop: LoopDefiniti
     costUsd += r.usage?.costUsd ?? 0;
     if (r.ok) continue;
     const lint = lintOf(stage.command);
-    if (lint === null || !isLintFindingsRun(r, lint.findingsExit)) return { ok: false, stage, output: r.output, costUsd };
+    if (lint === null || !isLintFindingsRun(r, lint.findingsExit)) return { ok: false, stage, output: r.output, exitCode: r.exitCode, costUsd };
     const before = lintBaseline(r.output);
     (halt.lintBefore ??= new Map()).set(stage.id, before);
     noteLint(halt, lintExistingNote(before.total));

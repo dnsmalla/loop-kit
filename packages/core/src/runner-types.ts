@@ -80,7 +80,7 @@ export interface RunnerDeps {
    * Runs a code group's Verify stages on the untouched tree, once per run, before the group's first code stage. Returns the
    * first failure (the run then stops: the tests were red before any change), or null when they pass or cannot be run.
    */
-  baselineCheck?(verifyStages: LoopStage[]): Promise<{ ok: boolean; stage: LoopStage; output: string; costUsd?: number; summary?: string; reason?: "protected" } | null>;
+  baselineCheck?(verifyStages: LoopStage[]): Promise<{ ok: boolean; stage: LoopStage; output: string; exitCode?: number | null; costUsd?: number; summary?: string; reason?: "protected" } | null>;
   /**
    * For a blocking gate that reads a review's verdict (Factory Review gate): the review's findings and the code stage to
    * send them to, when the failure is the review asking for changes. A repair agent cannot make such a gate pass.
@@ -117,6 +117,8 @@ export interface LoopRunOutcome {
   awaitingReview?: boolean;
   /** Ended because the loopback rounds or a budget ran out without passing: the warning state, never shipped. */
   stoppedAtLimit?: boolean;
+  /** Ended because a program that has to be installed on this computer or server is missing. */
+  missingTool?: true;
   /** Set only on a stopped run: it used up its loopback rounds, or a budget ended a run that has a Verify loopback. */
   loopback?: LoopbackSummary;
   /** Passed without changing anything, as endAfter decided (its summary says why): nothing to ship, hold or review. */

@@ -185,6 +185,8 @@ export async function runSteps(r: StepRecipe, config: LoopEngineConfig, rawDeps:
       failedStage: baseline,
       statusSummary: `the tests do not pass before any change, so nothing was planned or applied: ${baseline.name} failed — fix the test command or the failing tests first`,
       ...(pre.errored ? { errored: true } : {}),
+      // The reason is the machine, not the tests: say that instead.
+      ...(pre.missingTool ? { statusSummary: pre.statusSummary, missingTool: true } : {}),
     };
   }
   const preCost = pre?.costUsd ?? 0;
@@ -212,7 +214,7 @@ export async function runSteps(r: StepRecipe, config: LoopEngineConfig, rawDeps:
     if (redBefore) opts.log(`${baseline.name} was already failing before any ${r.noun}.`);
     const planNow = redBefore && r.suiteExists ? await opts.readPlan() : null;
     if (planNow !== null && r.suiteExists!(planNow)) {
-      return { passed: false, iterationsUsed, stages, iterations: iterations.map((it, i) => ({ ...it, index: i + 1 })), costUsd, failedStage: baseline, statusSummary: `the tests were already failing before any ${r.noun}, so none was run: ${baseline.name} failed — fix the failing tests first`, ...(check.errored ? { errored: true } : {}), ...(plan.stepReviews?.length ? { stepReviews: plan.stepReviews } : {}) };
+      return { passed: false, iterationsUsed, stages, iterations: iterations.map((it, i) => ({ ...it, index: i + 1 })), costUsd, failedStage: baseline, statusSummary: `the tests were already failing before any ${r.noun}, so none was run: ${baseline.name} failed — fix the failing tests first`, ...(check.errored ? { errored: true } : {}), ...(check.missingTool ? { statusSummary: check.statusSummary, missingTool: true } : {}), ...(plan.stepReviews?.length ? { stepReviews: plan.stepReviews } : {}) };
     }
   }
   let last: LoopRunOutcome = plan;
@@ -359,7 +361,7 @@ export async function runSteps(r: StepRecipe, config: LoopEngineConfig, rawDeps:
     // is restored and left todo to be retried as-is. Anything else blocks it, so the next plan works around it.
     const failedProcess = sub.failedStage ? procOf(sub.failedStage) : undefined;
     const suiteWasRed = redBefore && failedProcess !== undefined && r.baselineProcesses.includes(failedProcess);
-    const leftTodo = sub.errored === true || (r.baselineStageProcess !== null && failedProcess === r.baselineStageProcess) || failedProcess === "graph.snapshot" || budgetStop(sub.statusSummary) || suiteWasRed;
+    const leftTodo = sub.errored === true || (r.baselineStageProcess !== null && failedProcess === r.baselineStageProcess) || failedProcess === "graph.snapshot" || budgetStop(sub.statusSummary) || suiteWasRed || sub.missingTool === true;
     pending = null;
     try {
       await opts.restore(tree);
@@ -428,6 +430,7 @@ export async function runSteps(r: StepRecipe, config: LoopEngineConfig, rawDeps:
     // A run that kept verified batches is a pass; a later batch's halt is told in the summary, not as a run status.
     ...(last.cancelled ? { cancelled: true } : {}),
     ...(!passed && last.blocked ? { blocked: true } : {}),
+    ...(!passed && last.missingTool ? { missingTool: true } : {}),
     // Carry the sub-run's round-limit stop so the run manager shows the warning state and never ships it.
     ...(!passed && last.stoppedAtLimit ? { stoppedAtLimit: true, ...(last.loopback ? { loopback: last.loopback } : {}) } : {}),
     ...(!passed && (last.errored || hostError) ? { errored: true } : {}),
