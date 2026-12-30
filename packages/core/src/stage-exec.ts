@@ -353,6 +353,10 @@ async function baselineCheckpoint(ctx: StageExecContext): Promise<string | null>
 /** The result of the baseline: a failing result that stops the run, or ok when the run may carry on. */
 export interface BaselineResult { ok: boolean; stage: LoopStage; output: string; exitCode?: number | null; costUsd?: number; /** The card's summary when the stop is not a failing Verify. */ summary?: string; reason?: "protected" }
 
+function logOutput(ctx: StageExecContext, text: string): void {
+  if (ctx.stageOutput) ctx.stageOutput(text); else ctx.log(text);
+}
+
 /**
  * The Factory baseline: the Verify set run on the untouched branch before the first code step. A failing non-lint stage
  * (a test), a lint that did not exit with its findings code (timeout, not found, crash), or a cancel stops the run as
@@ -365,7 +369,7 @@ export async function runBaselineCheck(ctx: StageExecContext, loop: LoopDefiniti
   for (const stage of verifyStages) {
     ctx.log(`$ Baseline: ${stage.name}`);
     const r = await runOneStage(ctx, stage, loop, [], halt);
-    ctx.log(r.output);
+    logOutput(ctx, r.output);
     ctx.log("");
     costUsd += r.usage?.costUsd ?? 0;
     if (r.ok) continue;
@@ -403,6 +407,7 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
   return {
     async runStage(s, prior, loopback) {
       let r: StageRunResult;
+      let threw = false;
       // The command line belongs before the work: a long agent call must be visible while it runs, not only after it ends.
       ctx.log(`$ ${s.name}`);
       try {
@@ -410,10 +415,12 @@ export function createStageDeps(ctx: StageExecContext, loop: LoopDefinition): Pi
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         r = { ok: false, output: `${s.name} failed: ${message}` };
+        threw = true;
         // An infrastructure throw is not a verdict on the code: end the run as an error, before any repair agent is paid.
         if (!halt.reason) { halt.reason = `${s.name} failed: ${message}; the run stopped`; halt.isError = true; }
       }
-      ctx.log(r.output);
+      // A throw left only its message: what was shown live stays.
+      if (threw) ctx.log(r.output); else logOutput(ctx, r.output);
       ctx.log("");
       // A Plan that answered no-change ends the run, but only when the run holds no code change at all: not from Plan,
       // and not left in a reused worktree by an earlier Implement (Resume, Run again). Unknown changes count as changes.

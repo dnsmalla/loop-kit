@@ -121,6 +121,20 @@ test("createStageDeps runs a shellCommand stage through loop_run_stage with runI
   assert.equal(deps.haltIsError(), false);
 });
 
+test("a finished step's output goes to stageOutput when the caller has one; the message of a throw is only logged", async () => {
+  const shown = [];
+  const run = async (answer) => {
+    const { ctx, log } = ctxOf({ host: fakeHost({ loop_run_stage: answer }).host, stageOutput: (text) => { shown.push(text); } });
+    const s = stage();
+    await createStageDeps(ctx, loopOf([s])).runStage(s, []);
+    return log;
+  };
+  assert.deepEqual(await run({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false }), ["$ Stage", ""]);
+  assert.deepEqual(shown, ["ok"]);
+  assert.deepEqual(await run(async () => { throw new Error("the host is gone"); }), ["$ Stage", "Stage failed: the host is gone", ""]);
+  assert.deepEqual(shown, ["ok"]);
+});
+
 test("a stage logs its name before the stage finishes", async () => {
   let start;
   const started = new Promise((resolve) => { start = resolve; });

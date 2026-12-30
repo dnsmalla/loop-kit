@@ -30,6 +30,8 @@ export interface StageExecContext {
   host: HostInvoke;
   core: CoreFetch;
   log(line: string): void;
+  /** A finished step's whole output. A caller that already showed it live puts this in its place; without it, `log` gets it. */
+  stageOutput?(text: string): void;
   /** The host-minted approval token for a shell or fault-verify stage. */
   approvalToken(stage: LoopStage): Promise<string | null>;
   /** Aborts the run's in-flight agent call (Stop). */
