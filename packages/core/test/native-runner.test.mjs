@@ -293,6 +293,19 @@ test("R6: a stage with no allowsRepair field is repairable; only an explicit fal
   assert.match(disabled.statusSummary, /repair is disabled/);
 });
 
+test("a Set up step that stops at a missing program names it, in the words of every shell", async () => {
+  const summary = async (output, exitCode = 127) => (await runNativeLoop({ ...cfg([stage("x", "X")]), stages: [stage("a", "Set up", { allowsRepair: false })] }, {
+    async runStage() { return { ok: false, output, exitCode }; }, async repair() { throw new Error("no repair"); }, log() {},
+  })).statusSummary;
+  const npm = "Set up failed; npm was not found. Install npm on the computer or server where this runs, then start again";
+  for (const said of ["/bin/sh: 1: npm: not found", "/bin/sh: npm: command not found", "bash: line 1: npm: command not found", "zsh:1: command not found: npm", "installing\nsh: npm: not found\n"]) assert.equal(await summary(said), npm, said);
+  for (const said of ["env: node: No such file or directory", "/usr/bin/env: 'node': No such file or directory", "/usr/bin/env: ‘node’: No such file or directory"]) assert.match(await summary(said), /; node was not found\. Install node /, said);
+  assert.equal(await summary("npm error code 127\nnpm error sh: 1: node-gyp: not found"), npm.replaceAll("npm", "node-gyp"), "a program that the tool itself starts");
+  assert.equal(await summary("/bin/sh: ./gradlew: No such file or directory"), "Set up failed; ./gradlew was not found", "a project file is not installed");
+  assert.match(await summary("something else"), /a program it needs was not found; see the step's output/);
+  assert.equal(await summary("sh: 1: npm: not found\nnpm error 404", 1), "Set up failed; repair is disabled for this stage", "any other exit code is another problem");
+});
+
 test("a failed graph snapshot ends the run without an AI repair; a failed graph check is still repaired", async () => {
   const run = async (graphOp) => {
     let repairs = 0;

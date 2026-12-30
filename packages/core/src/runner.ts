@@ -10,6 +10,7 @@ import { writeScopeFor } from "./factory.ts";
 import { effectiveReviewAfter } from "./review.ts";
 import { LOOPBACK_IDENTICAL_STOP, LOOPBACK_MAX_ROUNDS, LOOPBACK_STOPPED_CODE, failureSignature, findingsText, headAndTail, groupOfCode, groupOfVerify, loopbackGroups, stoppedSummary, unchangedSummary, baselineSummary, noFixSummary, stuckReason, type FindingsEntry, type LoopbackContext, type LoopbackGroup } from "./loopback.ts";
 import { plural } from "./kit/format.ts";
+import { missingTool } from "./missing-tool.ts";
 import type { StepReviewResult, StepReviewOutcome, RunnerDeps, LoopRunOutcome, StepSnapshot, StageOutcome, LoopIterationOutcome } from "./runner-types.ts";
 import { pauseClock, withBudgetTimeouts, pauseBetween } from "./run-budget.ts";
 
@@ -267,6 +268,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     const iterationOutcomes: StageOutcome[] = [];
     round = iterationOutcomes;
     let failed: StageOutcome | null = null;
+    let missing: string | null = null;
     let trigger: { group: LoopbackGroup; verify: LoopStage; source: "tests" | "review"; text: string; fromGate?: boolean } | null = null;
     type OwedChecks = { group: LoopbackGroup; writers: string[]; files: number };
     let owed = null as OwedChecks | null;
@@ -479,7 +481,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
           }
         }
       }
-      if (!result.ok && stage.severity === "blocking") { failed = outcome; lastFailedStage = stage; break; }
+      if (!result.ok && stage.severity === "blocking") { failed = outcome; missing = missingTool(result); lastFailedStage = stage; break; }
       const haltAfterStage = haltedOutcome();
       if (haltAfterStage) return haltAfterStage;
     }
@@ -540,7 +542,7 @@ async function runLoopInner(config: LoopEngineConfig, deps: RunnerDeps, reviews:
     const used = repairs.get(failed.stage.id) ?? 0;
     // Only an explicit false disables repair: an in-memory template stage carries no allowsRepair at all.
     // A snapshot fails on a missing, broken, oversized or empty graph or a host error: no edit to the project repairs it.
-    const noRepair = failed.stage.allowsRepair === false ? "repair is disabled for this stage" : procOf(failed.stage) === "graph.snapshot" ? "an AI repair cannot fix the graph itself" : null;
+    const noRepair = failed.stage.allowsRepair === false ? missing ?? "repair is disabled for this stage" : procOf(failed.stage) === "graph.snapshot" ? "an AI repair cannot fix the graph itself" : null;
     if (noRepair) {
       return end(`${failed.stage.name} failed; ${noRepair}`, { failedStage: failed.stage });
     }

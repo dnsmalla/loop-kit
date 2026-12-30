@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Core: a Set up step that stops because a program is missing names it: "npm was not found. Install npm on the computer
+  or server where this runs, then start again". It only said that repair is disabled for this stage.
 - Core: a step the core refuses before any agent starts (no free place, an SDK or plugin update, too many requests) waits
   and asks again every five seconds, for at most half an hour and never past the run's own time budget. It ended the run
   before. Stop ends the wait at once. This holds for steps, repairs and step reviews. After the wait the list of files that
