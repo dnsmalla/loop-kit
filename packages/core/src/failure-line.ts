@@ -10,6 +10,10 @@ const CONTROL = /[\u0000-\u001F\u007F-\u009F]+/g;
 const NPM = /^npm (?:error|ERR!)(?: |$)/;
 // npm's bookkeeping and stack frames: true of the failure, but not why it happened.
 const NPM_NOISE = /^(?:$|(?:code|syscall|errno|path|command) |A complete log |node:|at |throw |\^)/;
+/** npm's own code in front of the same system code: `enoent ENOENT: no such file`. */
+const TWICE = /^(\w+) (?=\1: )/i;
+/** The folder of a run's worktree: long, new for every run, and gone after it. What follows is the project's own path. */
+const RUN_FOLDER = /(?:(?<=['"])[^'"]*|\/[^\s'"]*)[\\/]loop-worktrees[\\/][^\\/\s'"]+[\\/]/g;
 const EXCEPTION = /^[\w.]*(?:Error|Exception)(?: \[\w+\])?: /;
 
 // Most telling first. Within a pattern the first line wins: later errors are usually its consequences.
@@ -50,6 +54,8 @@ function clean(line: string): string {
   // Cut before masking too, so no pattern below ever runs over a huge line.
   const masked = redactSecrets(
     line.replace(/\s+/g, " ").slice(0, 2000)
+      .replace(TWICE, "")
+      .replace(RUN_FOLDER, "")
       .replace(/\/\/[^/\s'"]+@/g, `//${REDACTION_MARKER}@`)
       .replace(/([?&][\w-]*(?:token|key|auth|secret|sig|signature|password)=|\b_auth(?:Token)?=)[^&\s'"]+/gi, `$1${REDACTION_MARKER}`),
   ).replace(/\.+$/, "");

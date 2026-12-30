@@ -18,6 +18,9 @@ const cases = {
   "npm ERESOLVE": [npm("code ERESOLVE", "ERESOLVE unable to resolve dependency tree", "", "While resolving: a@1.0.0", "Found: react@18.2.0", LOG), "ERESOLVE unable to resolve dependency tree"],
   "npm EACCES": [npm("code EACCES", "syscall mkdir", "path /usr/local/lib/node_modules/x", "errno -13", "Error: EACCES: permission denied, mkdir '/usr/local/lib/node_modules/x'", LOG),
     "Error: EACCES: permission denied, mkdir '/usr/local/lib/node_modules/x'"],
+  "npm missing file in the run's folder": [npm("code ENOENT", "syscall open", "path /Users/a b/p/system/loop-worktrees/20261230-1-x/nope.tgz", "errno -2", "enoent ENOENT: no such file or directory, open '/Users/a b/p/system/loop-worktrees/20261230-1-x/nope.tgz'", "enoent This is related to npm not being able to find a file.", LOG),
+    "ENOENT: no such file or directory, open 'nope.tgz'"],
+  "compile error in the run's folder": ["/p/system/loop-worktrees/r1/Sources/main.swift:3:5: error: no such module 'X'", "Sources/main.swift:3:5: error: no such module 'X'"],
   "postinstall script": [npm("code 1", "path /p/node_modules/a", "command failed", "command sh -c node x.js", "node:internal/modules/cjs/loader:1404", "  throw err;", "  ^", "", "Error: Cannot find module '/p/x.js'", "    at Module._resolveFilename (node:internal)", LOG),
     "Error: Cannot find module '/p/x.js'"],
   "postinstall missing program": [npm("code 127", "path /p", "command failed", "command sh -c node-gyp rebuild", "sh: node-gyp: command not found", LOG), "sh: node-gyp: command not found"],
@@ -60,7 +63,7 @@ test("failure line: cut to 200 code points", () => {
 
 test("failure line: linear on large hostile output", () => {
   const start = Date.now();
-  for (const unit of ["a.", "Error", ":1", "//", "?key", "\x1b[1;", ". "]) {
+  for (const unit of ["a.", "Error", ":1", "//", "?key", "\x1b[1;", ". ", "'", "/loop-worktrees/a"]) {
     const long = unit.repeat(100_000);
     failureLine(long);
     failureLine(`error: ${long}x`);
