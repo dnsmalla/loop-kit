@@ -17,6 +17,7 @@
 - Core: the wait is a function of its own, `whenTaken` in `agent-call`, for every caller of the core's agent route.
 - Core: the improvement review waits in the same way. `isStopped` ends the wait, `onWait` tells the host why it waits.
 - Auto Tasks: a custom task waits in the same way. It failed before. `onWait` tells the host why it waits.
+- Core: the line of a call that waits reads `waiting for its turn: <why>`. It said `waiting to start`.
 - Core: the Doc Writer shares a doc index of more than five pages out over several agent calls, up to three at a time.
   One call for all pages re-read its earlier pages on every turn and could stop at the core's turn limit. The calls share
   the step's time and the run's spend; a prompt the user wrote stays one call.

@@ -37,7 +37,7 @@ test("a refused call waits its turn and then runs with its whole time; the log s
   assert.equal(sent.length, 5);
   assert.equal(clock.since(), 20_000);
   assert.deepEqual(sent.map((s) => s.body.timeoutMs), Array(5).fill(600_000));
-  assert.deepEqual(log, ["waiting to start: no free place"]);
+  assert.deepEqual(log, ["waiting for its turn: no free place"]);
 });
 
 test("any other error is not tried again: an agent may have run", async (t) => {
@@ -95,7 +95,7 @@ test("a loop's step and its repair both wait", async (t) => {
   const b = ctxOf(repair.core);
   assert.equal((await createStageDeps(b.ctx, loop).repair(skill, "it failed", 1)).ok, true);
   assert.deepEqual([step.sent.length, repair.sent.length], [2, 2]);
-  assert.ok([a, b].every((x) => x.log.some((l) => /^waiting to start/.test(l))));
+  assert.ok([a, b].every((x) => x.log.some((l) => /^waiting for its turn/.test(l))));
 });
 
 test("a loop that works in the project itself: a file the user changed during the wait counts as theirs", async (t) => {

@@ -33,7 +33,7 @@ export async function whenTaken<T>(send: (waitedMs: number) => Promise<T>, opts:
       if (!NOT_STARTED_CODES.has(hostErrorCode(e))) throw e;
       const room = Math.min(LONGEST_WAIT_MS, opts.budgetMs ?? Infinity) - (Date.now() - started);
       if (room <= RETRY_EVERY_MS || isStopped()) throw e;
-      if (waited === 0) opts.onWait?.(`waiting to start: ${hostErrorMessage(e) || hostErrorCode(e)}`);
+      if (waited === 0) opts.onWait?.(`waiting for its turn: ${hostErrorMessage(e) || hostErrorCode(e)}`);
       await waitUnlessCancelled(RETRY_EVERY_MS, isStopped);
       if (isStopped()) throw e;
     }

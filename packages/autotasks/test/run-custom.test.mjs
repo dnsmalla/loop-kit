@@ -158,7 +158,7 @@ test("custom runner: a task the core has no place for waits and then runs; what 
   });
   assert.equal(sent, 3);
   assert.equal(r.reply, "looks good");
-  assert.deepEqual(lines, ["waiting to start: no free place"]);
+  assert.deepEqual(lines, ["waiting for its turn: no free place"]);
   assert.deepEqual(reverted, []);
 });
 

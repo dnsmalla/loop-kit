@@ -231,7 +231,7 @@ test("a review the core has no place for waits and then runs; one that is stoppe
   const late = busyFor(2);
   assert.equal((await runReview({ core: late.core, projectRoot: "/p", loop: loop(), onWait: (line) => lines.push(line) })).saved, 1);
   assert.equal(late.refused(), 2);
-  assert.deepEqual(lines, ["waiting to start: no free place"]);
+  assert.deepEqual(lines, ["waiting for its turn: no free place"]);
   const left = busyFor(Infinity);
   await assert.rejects(runReview({ core: left.core, projectRoot: "/p", loop: loop(), isStopped: () => left.refused() > 0 }), { code: "BUSY" });
   assert.equal(left.refused(), 1);
